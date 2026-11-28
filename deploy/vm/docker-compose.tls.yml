@@ -1,0 +1,15 @@
+# HTTPS overlay of the VM demo, added by deploy/vm/lib.sh when the env file has TLS_DOMAIN (install.sh
+# --public-url https://<domain>). Certificates live on the host in /etc/pet-tls (install.sh writes them: a
+# self-signed placeholder first, then Let's Encrypt through the webroot /etc/pet-tls/acme).
+services:
+  frontend:
+    ports: !override
+      - "${FRONTEND_BIND:-0.0.0.0}:80:8080"
+      - "${FRONTEND_BIND:-0.0.0.0}:443:8443"
+      - "${FRONTEND_BIND:-0.0.0.0}:${BLOB_PUBLIC_PORT:?Run deploy/vm/install.sh}:8333"
+    volumes: !override
+      - ./deploy/vm/frontend-tls.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /etc/pet-tls/live:/etc/pet-tls:ro
+      - /etc/pet-tls/acme:/var/www/acme:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/.well-known/nginx-ready"]

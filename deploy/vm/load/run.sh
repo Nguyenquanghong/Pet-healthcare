@@ -30,7 +30,7 @@ done
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
-  EXTRA_COMPOSE=deploy/vm/load/docker-compose.load.yml
+  EXTRA_COMPOSE=deploy/vm/load/docker-compose.load.yml GRAFANA_PORT=3001   # the demo's Grafana keeps 3000
 . deploy/vm/lib.sh
 in_repo_root
 [ "$(id -u)" = 0 ] || fail "run with sudo."
@@ -69,7 +69,9 @@ if [ "$DEMO_RUNNING" -gt 0 ]; then echo "== stopping the demo for the run"; demo
 [ "$PROJECT" = pet-load ] || fail "refusing to reset project $PROJECT"
 if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pet-load)" ]; then
   echo "== resetting pet-load volumes (load data only)"
-  compose down -v --remove-orphans > "$OUT/reset.log" 2>&1
+  # By project name from another directory, so an env file from an older version (missing a newer required
+  # variable) cannot block the reset; install.sh below completes the env file.
+  (cd / && docker compose -p "$PROJECT" down -v --remove-orphans) > "$OUT/reset.log" 2>&1
 fi
 
 echo "== pet-load stack"

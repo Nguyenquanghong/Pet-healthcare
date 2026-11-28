@@ -35,7 +35,7 @@ const CORE_APP='backend/src/composition/coreApp.ts';
 const MAX_DAYS=60;
 const SERVICES=['core','clinic','notification'];
 
-// The places (ten). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
+// The places (eleven). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
 // (the bridge study's direct and core-ingress topologies), so it is two places, `stack.mjs#direct` and `stack.mjs#core-ingress`, with the
 // same `file` and a `template` each; places that share a file must have different templates. `topology` is a key of gatewayTopologies:
 // core-ingress sends every /api path to Core; direct sends each owned prefix straight to its service. `template` picks the nginx text
@@ -50,6 +50,8 @@ export const ROUTING_PLACES=[
   // The one-VM demo (deploy/vm): same gateway as the compose template; its second server (listen 8333, the medical-image Valet Key
   // endpoint) is not an /api route and is not read here.
   {id:'deploy/vm/frontend.conf.template',kind:'nginx',topology:'core-ingress',port:'8080',targets:[[/^http:\/\/core_api$/,'core']]},
+  // Its HTTPS variant: the gateway is the TLS server (listen 8443 ssl); port 8080 there only redirects and serves the ACME challenge.
+  {id:'deploy/vm/frontend-tls.conf.template',kind:'nginx',topology:'core-ingress',port:'8443',targets:[[/^http:\/\/core_api$/,'core']]},
   {id:'deploy/phase2/nginx.split.conf.example',kind:'nginx',topology:'direct',port:'8080',targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^http:\/\/notification$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#direct',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'direct',template:/const directConfig=`([^`]*)`/,outsideProxyPass:3,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''},{expr:'origins.notification'}],targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^\$\{origins\.notification\}$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#core-ingress',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'core-ingress',template:/const coreIngressConfig=`([^`]*)`/,outsideProxyPass:5,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''}],targets:[[/^http:\/\/core$/,'core']]},
@@ -287,8 +289,9 @@ const portsOf=server=>server.children.filter(n=>n.name==='listen').map(n=>listen
 const poisoned=n=>n.name.includes(POISON)||n.args.some(a=>a.includes(POISON));
 // The directives the gateway server may hold besides the ones that get their own rule below. Taken from the five nginx places (listen,
 // server_name, root, index, client_max_body_size, proxy_set_header and the proxy timeouts, add_header, expires, default_type) plus
-// common ones that do not change which upstream answers. Anything else (mirror, auth_request, a map-driven set, proxy_cache...) fails.
-const SERVER_DIRECTIVES=/^(?:listen|server_name|root|index|client_max_body_size|client_body_buffer_size|client_body_timeout|keepalive_timeout|default_type|charset|server_tokens|expires|add_header|gzip(?:_\w+)?|access_log|error_log|set|deny|allow|internal|proxy_set_header|proxy_hide_header|proxy_http_version|proxy_(?:connect|read|send)_timeout|proxy_next_upstream(?:_\w+)?|proxy_buffering|proxy_buffers|proxy_buffer_size|proxy_busy_buffers_size|proxy_request_buffering|proxy_pass_request_headers)$/;
+// common ones that do not change which upstream answers (ssl_* only configure TLS on the listener, for the HTTPS demo template).
+// Anything else (mirror, auth_request, a map-driven set, proxy_cache...) fails.
+const SERVER_DIRECTIVES=/^(?:listen|server_name|root|index|client_max_body_size|client_body_buffer_size|client_body_timeout|keepalive_timeout|default_type|charset|server_tokens|ssl_certificate|ssl_certificate_key|ssl_protocols|ssl_session_cache|ssl_session_timeout|expires|add_header|gzip(?:_\w+)?|access_log|error_log|set|deny|allow|internal|proxy_set_header|proxy_hide_header|proxy_http_version|proxy_(?:connect|read|send)_timeout|proxy_next_upstream(?:_\w+)?|proxy_buffering|proxy_buffers|proxy_buffer_size|proxy_busy_buffers_size|proxy_request_buffering|proxy_pass_request_headers)$/;
 // At http level (inherited by the server) these change routing; error_page is read like the server's.
 const HTTP_ROUTING_DIRECTIVES=new Set(['mirror','auth_request','rewrite','proxy_pass','try_files','return','if','location']);
 // An error_page or try_files that jumps to a URI: static, in the server, outside /api, and not into a proxied location (checked later).

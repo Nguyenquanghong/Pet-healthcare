@@ -1,0 +1,17 @@
+# Scrapes every instance of the three APIs on the Compose network. Docker's DNS returns one address per replica,
+# so 2 Core and 2 Clinic instances are each a target. /metrics requires the observability token (x-service-token),
+# read from a file install.sh writes from OBSERVABILITY_TOKEN (never put in this file).
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: core
+    dns_sd_configs: [{ names: [api], type: A, port: 5000, refresh_interval: 10s }]
+    http_headers: { X-Service-Token: { files: [/etc/prometheus/observability.token] } }
+  - job_name: clinic
+    dns_sd_configs: [{ names: [clinic-api], type: A, port: 5101, refresh_interval: 10s }]
+    http_headers: { X-Service-Token: { files: [/etc/prometheus/observability.token] } }
+  - job_name: notification
+    dns_sd_configs: [{ names: [notification-api], type: A, port: 5102, refresh_interval: 10s }]
+    http_headers: { X-Service-Token: { files: [/etc/prometheus/observability.token] } }

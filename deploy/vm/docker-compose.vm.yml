@@ -65,3 +65,38 @@ services:
 
   blob:
     ports: !reset []
+
+  # Observability for the demo and the load project: Prometheus scrapes every API instance (observability/
+  # prometheus.yml), Grafana shows the "load and contention" dashboard. Neither is published beyond loopback:
+  # open Grafana through an SSH tunnel (README). The metrics token reaches Prometheus as a file (install.sh).
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./deploy/vm/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${OBSERVABILITY_TOKEN_FILE:?Run deploy/vm/install.sh}:/etc/prometheus/observability.token:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Run deploy/vm/install.sh}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/pet-dashboard.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/vm/observability/grafana-provisioning.yml:/etc/grafana/provisioning/datasources/prometheus.yml:ro
+      - ./deploy/vm/observability/dashboards.yml:/etc/grafana/provisioning/dashboards/pet.yml:ro
+      - ./deploy/vm/observability/pet-dashboard.json:/var/lib/grafana/dashboards/pet-dashboard.json:ro
+      - grafana_data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    depends_on: [prometheus]
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  grafana_data:

@@ -52,7 +52,7 @@
 //     the probe paths where packages/contracts/src/gatewayRoutes.ts says (core-ingress or direct), except listed exceptions (a prefix of
 //     gatewayRoutes, a reason, a day at most 60 ahead; checked on their last day UTC); the places are the nginx configs (read like nginx
 //     reads them, one server per port, only listed directives, anything it cannot follow fails; stack.mjs holds two templates, one per topology,
-//     so ten places in all, the one-VM demo template among them), the E2E proxy, the frontend client and the Vite dev proxy;
+//     so eleven places in all, the two one-VM demo templates among them), the E2E proxy, the frontend client and the Vite dev proxy;
 //     no proxy (proxy_pass, a Vite or Node proxy, a fetch of the request URL) in a file that is neither a place nor on the dated ignore
 //     list, phase2-plan/evidence excepted; the gateway and service OpenAPI files list the same paths and agree on the owner of each;
 //     Core's routes take their prefixes from the contracts, and only the three legacy mounts of mountCoreRoutes name one.
@@ -176,7 +176,7 @@ const envelopeCheck=existsSync(built)?import(pathToFileURL(built).href).then(({p
 }):Promise.resolve(rule('envelope-version-enforced',()=>{throw new Error('build packages/contracts first (npm run build -w @nipopeto/contracts)');}));
 
 // ---- 3. Gateways ---------------------------------------------------------------
-const GATEWAYS=['deploy/phase2/nginx.split.conf.example','benchmarks/phase2/kaggle/stack.mjs','frontend/nginx/default.conf.template','deploy/vm/frontend.conf.template'];
+const GATEWAYS=['deploy/phase2/nginx.split.conf.example','benchmarks/phase2/kaggle/stack.mjs','frontend/nginx/default.conf.template','deploy/vm/frontend.conf.template','deploy/vm/frontend-tls.conf.template'];
 export const blocksInternal=source=>/location\s+~\s+\^\/\(internal\|metrics\|health\)\s*\{\s*return\s+404;\s*\}/.test(source);
 rule('gateway-hides-internal-routes',()=>{
   const missing=GATEWAYS.filter(g=>!blocksInternal(read(g)));
@@ -1273,7 +1273,7 @@ rule('legacy-isolated', () => {
 
 // ---- 18. Gateway routes from one source (K5) ---------------------------------------------------
 // Which service answers an /api path is declared once in packages/contracts/src/gatewayRoutes.ts. Every place that routes /api
-// traffic (tools/phase2/gateway-routing.mjs ROUTING_PLACES, ten: the compose nginx, its one-VM demo variant, the split example, the measurement gateway in its two
+// traffic (tools/phase2/gateway-routing.mjs ROUTING_PLACES, eleven: the compose nginx, its one-VM demo variant and that variant over HTTPS, the split example, the measurement gateway in its two
 // topologies (stack.mjs#direct and stack.mjs#core-ingress), the resilience gateway, the P7 rehearsal, the E2E proxy, the frontend client,
 // the Vite dev proxy) must send a fixed set of probe paths where its topology says
 // (core-ingress: all to Core; direct: each owned prefix to its owner), unless a listed exception with a reason and an end date says

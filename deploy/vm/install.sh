@@ -31,11 +31,20 @@ while [ $# -gt 0 ]; do
   esac
 done
 in_repo_root
-[[ "$PUBLIC_URL" =~ ^http://([A-Za-z0-9.-]+)(:([0-9]{1,5}))?$ ]] \
-  || fail "--public-url must look like http://203.0.113.10 or http://demo.example.org:8080 (no https, no path, no trailing /)."
-PUBLIC_HOST=${BASH_REMATCH[1]}
-PORT_IN_URL=${BASH_REMATCH[3]:-}
-FRONTEND_PORT=${PORT_IN_URL:-80}
+TLS=
+if [[ "$PUBLIC_URL" =~ ^https://([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+)$ ]]; then
+  # HTTPS: a DNS name that resolves to this VM (for an IP, <a-b-c-d>.sslip.io), ports 80 and 443, Let's Encrypt.
+  PUBLIC_HOST=${BASH_REMATCH[1]}
+  [[ "$PUBLIC_HOST" =~ ^[0-9.]+$ ]] && fail "HTTPS needs a DNS name, not an IP (for 203.0.113.10 use https://203-0-113-10.sslip.io)."
+  TLS=1
+  FRONTEND_PORT=80
+elif [[ "$PUBLIC_URL" =~ ^http://([A-Za-z0-9.-]+)(:([0-9]{1,5}))?$ ]]; then
+  PUBLIC_HOST=${BASH_REMATCH[1]}
+  PORT_IN_URL=${BASH_REMATCH[3]:-}
+  FRONTEND_PORT=${PORT_IN_URL:-80}
+else
+  fail "--public-url must look like https://203-0-113-10.sslip.io, http://203.0.113.10 or http://host:8080 (no path, no trailing /)."
+fi
 [[ "$IMAGE_PORT" =~ ^[0-9]{1,5}$ ]] && [ "$IMAGE_PORT" != "$FRONTEND_PORT" ]   || fail "--image-port must be a port number other than the web port $FRONTEND_PORT."
 
 # ---- 1. Docker Engine with Compose >= 2.24.4 (the overlays use !override / !reset) ------------------------------
@@ -87,8 +96,24 @@ chmod 600 "$ENV_FILE"
 env_set FRONTEND_PORT "$FRONTEND_PORT"
 env_set CORS_ORIGIN "$PUBLIC_URL"
 env_set BLOB_PUBLIC_PORT "$IMAGE_PORT"
-env_set BLOB_PUBLIC_ENDPOINT "http://$PUBLIC_HOST:$IMAGE_PORT"
+env_set BLOB_PUBLIC_ENDPOINT "${TLS:+https}${TLS:-http}://$PUBLIC_HOST:$IMAGE_PORT"
 env_set VNPAY_RETURN_URL "$PUBLIC_URL/owner/billing"
+env_set TLS_DOMAIN "${TLS:+$PUBLIC_HOST}"   # empty in HTTP mode, so lib.sh drops the HTTPS overlay
+
+TLS_DIR=/etc/pet-tls
+if [ -n "$TLS" ]; then
+  [ "$(id -u)" = 0 ] || fail "run with sudo for HTTPS (certificates live in $TLS_DIR)."
+  mkdir -p "$TLS_DIR/live" "$TLS_DIR/acme"
+  chmod 755 "$TLS_DIR" "$TLS_DIR/acme"
+  chmod 750 "$TLS_DIR/live"
+  chgrp 101 "$TLS_DIR/live"   # nginx-unprivileged runs as uid/gid 101
+  if [ ! -s "$TLS_DIR/live/fullchain.pem" ]; then
+    echo "== placeholder self-signed certificate (replaced by Let's Encrypt below)"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$PUBLIC_HOST" \
+      -keyout "$TLS_DIR/live/privkey.pem" -out "$TLS_DIR/live/fullchain.pem" 2>/dev/null
+  fi
+  chgrp 101 "$TLS_DIR/live/privkey.pem"; chmod 640 "$TLS_DIR/live/privkey.pem"; chmod 644 "$TLS_DIR/live/fullchain.pem"
+fi
 
 # RSA keys and per-channel credentials; adds only what is missing, never rotates.
 ENV_ABS=$(cd "$(dirname "$ENV_FILE")" && pwd)/$(basename "$ENV_FILE")
@@ -97,6 +122,15 @@ docker run --rm --user "$(id -u):$(id -g)" \
   --mount "type=bind,source=$(host_path "$(dirname "$ENV_ABS")"),target=/env" \
   --workdir /work node:24-bookworm-slim node tools/docker/prepare-phase2.mjs "/env/$(basename "$ENV_ABS")"
 chmod 600 "$ENV_FILE"
+
+# Observability: Prometheus reads the metrics token from a file (private directory, file readable by the container
+# user); Grafana gets a random admin password once. Neither value is printed.
+mkdir -p .vm-private && chmod 700 .vm-private
+TOKEN_FILE=$PWD/.vm-private/observability-$PROJECT.token
+( umask 022; env_get OBSERVABILITY_TOKEN | tr -d '\n' > "$TOKEN_FILE" )
+[ -s "$TOKEN_FILE" ] || fail "OBSERVABILITY_TOKEN missing in $ENV_FILE."
+env_set OBSERVABILITY_TOKEN_FILE "$TOKEN_FILE"
+[ -n "$(env_get GRAFANA_ADMIN_PASSWORD)" ] || printf "GRAFANA_ADMIN_PASSWORD='%s'\n" "$(rand_hex)" >> "$ENV_FILE"
 
 PREFIX=$(env_get PET_NET_PREFIX)
 if command -v ip >/dev/null 2>&1 && ip -4 route | grep -v "br-" | grep -q "^${PREFIX:-10.231.240}\."; then
@@ -108,19 +142,48 @@ compose config --quiet
 echo "== building and starting project $PROJECT (first build takes several minutes)"
 compose up --build -d --wait --wait-timeout 900
 
+if [ -n "$TLS" ]; then
+  # Let's Encrypt over HTTP-01 (webroot served by the frontend on port 80). Renews only when under 30 days are
+  # left, so a rerun of this script is also the renewal. No e-mail is sent to Let's Encrypt.
+  echo "== Let's Encrypt certificate for $PUBLIC_HOST"
+  if docker run --rm -v /etc/letsencrypt:/etc/letsencrypt -v "$TLS_DIR/acme:/var/www/acme" certbot/certbot:v2.11.0 \
+       certonly --webroot -w /var/www/acme -d "$PUBLIC_HOST" --agree-tos --register-unsafely-without-email \
+       --non-interactive --keep-until-expiring > /tmp/pet-certbot.log 2>&1; then
+    install -m 644 "/etc/letsencrypt/live/$PUBLIC_HOST/fullchain.pem" "$TLS_DIR/live/fullchain.pem"
+    install -m 640 -g 101 "/etc/letsencrypt/live/$PUBLIC_HOST/privkey.pem" "$TLS_DIR/live/privkey.pem"
+    compose exec -T frontend nginx -s reload
+    sleep 2
+  else
+    tail -n 15 /tmp/pet-certbot.log
+    echo "WARN Let's Encrypt failed (port 80 reachable from the Internet? DNS of $PUBLIC_HOST?); the self-signed placeholder stays"
+  fi
+fi
+
 # ---- 4. checks ------------------------------------------------------------------------------------------------------
-BASE="http://127.0.0.1:$FRONTEND_PORT"
-IMAGES="http://127.0.0.1:$IMAGE_PORT"
-code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$1" || true; }
-check() { local got; got=$(code "$1"); [ "$got" = "$2" ] && echo "ok   $1 -> $got" || { echo "FAIL $1 -> $got (want $2)"; FAILED=1; }; }
 FAILED=0
-check "$BASE/" 200
-check "$BASE/api/health" 200
-check "$BASE/health/ready" 404
-check "$BASE/internal/directory" 404
-check "$BASE/metrics" 404
-check "$IMAGES/medical-images/" 403   # bucket reached through Nginx, anonymous request refused
-check "$IMAGES/" 404
+RESOLVE=()
+if [ -n "$TLS" ]; then
+  # Through loopback but with the real name, so curl verifies the certificate (the placeholder fails here).
+  RESOLVE=(--resolve "$PUBLIC_HOST:443:127.0.0.1" --resolve "$PUBLIC_HOST:$IMAGE_PORT:127.0.0.1")
+  BASE="https://$PUBLIC_HOST"
+  IMAGES="https://$PUBLIC_HOST:$IMAGE_PORT"
+else
+  BASE="http://127.0.0.1:$FRONTEND_PORT"
+  IMAGES="http://127.0.0.1:$IMAGE_PORT"
+fi
+check() {
+  local want=$1 url=$2 got
+  got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 ${RESOLVE[@]+"${RESOLVE[@]}"} "$url" || true)
+  [ "$got" = "$want" ] && echo "ok   $url -> $got" || { echo "FAIL $url -> $got (want $want)"; FAILED=1; }
+}
+[ -n "$TLS" ] && check 301 "http://127.0.0.1/"   # plain HTTP only redirects
+check 200 "$BASE/"
+check 200 "$BASE/api/health"
+check 404 "$BASE/health/ready"
+check 404 "$BASE/internal/directory"
+check 404 "$BASE/metrics"
+check 403 "$IMAGES/medical-images/"   # bucket reached through Nginx, anonymous request refused
+check 404 "$IMAGES/"
 # Only the frontend may listen on a non-loopback address.
 EXPOSED=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --format '{{.Names}} {{.Ports}}' \
   | grep -E '(0\.0\.0\.0|\[::\]|:::):' | grep -v -- '-frontend-' || true)
@@ -128,6 +191,6 @@ EXPOSED=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --forma
 compose ps -a --format 'table {{.Service}}\t{{.State}}\t{{.Status}}'
 [ "$FAILED" = 0 ] || fail "some checks failed; see 'bash deploy/vm/compose.sh logs --tail 100 <service>'."
 echo
-echo "Ready: $PUBLIC_URL  (allow inbound TCP $FRONTEND_PORT and $IMAGE_PORT in the cloud firewall / security group;"
+echo "Ready: $PUBLIC_URL  (allow inbound TCP $FRONTEND_PORT${TLS:+, 443} and $IMAGE_PORT in the cloud firewall / security group;"
 echo "       $IMAGE_PORT serves medical images through presigned URLs only)"
 echo "Demo data on a fresh stack: sudo bash deploy/vm/seed.sh"

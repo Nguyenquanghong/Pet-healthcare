@@ -17,6 +17,10 @@ PW=$(env_get POSTGRES_PASSWORD)
 DB_PORT=$(env_get CORE_DB_PORT); DB_PORT=${DB_PORT:-5432}
 FRONTEND_PORT=$(env_get FRONTEND_PORT)
 [ -n "$PW" ] && [ -n "$FRONTEND_PORT" ] || fail "POSTGRES_PASSWORD or FRONTEND_PORT missing in $ENV_FILE."
+# With HTTPS, plain HTTP only redirects: seed through 443 on loopback. dev-seed requires a loopback host, and the
+# certificate names the public domain, so certificate checking is off in this one container (the hop is local).
+TLS_DOMAIN=$(env_get TLS_DOMAIN)
+API_URL=$([ -n "$TLS_DOMAIN" ] && echo "https://127.0.0.1" || echo "http://127.0.0.1:$FRONTEND_PORT")
 [[ "$PW" =~ ^[A-Za-z0-9_-]+$ ]] || fail "POSTGRES_PASSWORD is not URL-safe; seed this stack by hand (README, dev:seed)."
 
 OUT=.vm-private/dev-seed
@@ -27,7 +31,7 @@ MARKED=$(compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "SELECT to_r
 run_seed() {
   docker run --rm --network host \
     -e DEV_SEED_DATABASE_URL="postgresql://nipopeto:$PW@127.0.0.1:$DB_PORT/nipopeto?schema=public" \
-    -e DEV_SEED_API_URL="http://127.0.0.1:$FRONTEND_PORT" \
+    -e DEV_SEED_API_URL="$API_URL" ${TLS_DOMAIN:+-e NODE_TLS_REJECT_UNAUTHORIZED=0} \
     ${DEV_SEED_PASSWORD:+-e DEV_SEED_PASSWORD} \
     --mount "type=bind,source=$(host_path "$PWD/tools/phase2/dev-seed.mjs"),target=/work/tools/phase2/dev-seed.mjs,readonly" \
     --mount "type=bind,source=$(host_path "$PWD/$OUT"),target=/work/test-results/dev-seed" \

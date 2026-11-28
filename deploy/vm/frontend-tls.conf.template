@@ -1,0 +1,88 @@
+# HTTPS variant of deploy/vm/frontend.conf.template, used when the env file has TLS_DOMAIN (install.sh --public-url
+# https://...; mounted by docker-compose.tls.yml). nginx terminates TLS itself, so it still sees each client's own
+# address for the per-client limits. Plain HTTP only serves the ACME challenge (Let's Encrypt, webroot) and
+# redirects. Over plain HTTP the page is not a secure context (crypto.randomUUID is missing there, 0eb5ba2), and
+# passwords, tokens and presigned image URLs travel in clear.
+upstream core_api {
+    zone core_api 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server api:${API_PORT} resolve;
+    keepalive 32;
+    keepalive_timeout 4s;
+}
+
+# Port 80: the ACME challenge, a readiness probe for the container healthcheck, and a redirect to HTTPS.
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
+    location = /.well-known/nginx-ready { return 204; }
+    location / { return 301 https://$host$request_uri; }
+}
+
+# Port 443: the gateway (Core only, as in frontend.conf.template) and the web app.
+server {
+    listen 8443 ssl;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+    ssl_certificate /etc/pet-tls/fullchain.pem;
+    ssl_certificate_key /etc/pet-tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:pet_tls:10m;
+
+    # Same paths the split gateway hides (deploy/phase2/nginx.split.conf.example); never the SPA fallback.
+    location ~ ^/(internal|metrics|health) { return 404; }
+
+    location /api/ {
+        # Medical images are base64 JSON, up to 5 MB of file (about 7 MB); Core and Clinic accept 8 MB.
+        client_max_body_size 8m;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://core_api;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Forwarded "";
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+
+# Medical-image endpoint (Valet Key) over TLS: an https page may not load http images. BLOB_PUBLIC_ENDPOINT is
+# https://<host>:<this port>; SigV4 covers the Host header, passed through unchanged. Read only, query-signed only.
+server {
+    listen 8333 ssl;
+    server_name _;
+    server_tokens off;
+    ssl_certificate /etc/pet-tls/fullchain.pem;
+    ssl_certificate_key /etc/pet-tls/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:pet_tls:10m;
+
+    location ^~ /medical-images/ {
+        limit_except GET { deny all; }
+        proxy_pass http://blob:8333;
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        add_header Cache-Control "private, max-age=60";
+    }
+
+    location / { return 404; }
+}
