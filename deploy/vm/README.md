@@ -1,0 +1,86 @@
+# Chạy bản demo trên một VM Linux
+
+Gói này dựng toàn bộ hệ thống tách service (Core, Clinic, Notification, frontend) trên **một VM Ubuntu** bằng Docker Compose ở chế độ strict, giống [README gốc](../../README.md) nhưng mở ra Internet chỉ qua Nginx của frontend, trên **hai cổng**: cổng web (mặc định 80) và cổng ảnh y tế (mặc định 8333). Dùng cho demo và bảo vệ, **không phải môi trường production**: không HTTPS, không HA, một PostgreSQL server cho cả ba DB (xem [06-deployment](../../docs/phase2-architecture/06-deployment.md)).
+
+## 1. Gói gồm gì
+
+| File | Vai trò |
+| --- | --- |
+| `docker-compose.vm.yml` | Overlay thứ ba, dùng cùng `docker-compose.yml` và `docker-compose.phase2.yml`. Chỉ frontend publish ra mọi interface (cổng web và cổng ảnh); DB Core giữ ở loopback (cho `dev:seed`); không publish cổng API Core và bucket. Bắt buộc có `CORS_ORIGIN`, `BLOB_PUBLIC_ENDPOINT` |
+| `frontend.conf.template` | Bản Nginx của frontend cho VM: server cổng web giống hệt `frontend/nginx/default.conf.template` (gateway `/api` chỉ tới Core); thêm một server riêng cho ảnh y tế, chỉ nhận `GET /medical-images/...` có chữ ký (Valet Key) và chuyển tới bucket |
+| `install.sh` | Cài Docker Engine nếu thiếu (Ubuntu), tạo file env riêng tư một lần, chạy `prepare-phase2.mjs`, build và bật stack, rồi tự kiểm |
+| `smoke.mjs` | Kiểm từ máy ngoài (Node 18+, không cần cài gói): trang web, đường bị ẩn, đăng nhập nhân viên, danh sách của ba service; `--image` thử upload rồi tải ảnh qua URL ký |
+| `seed.sh` | Nạp dữ liệu demo bằng `tools/phase2/dev-seed.mjs` (đánh dấu DB mới rồi seed; chạy lại không nhân đôi) |
+| `compose.sh` | `docker compose` với đúng project, env và ba file compose; chặn `-v`/`--volumes` |
+
+## 2. Chuẩn bị VM
+
+- Ubuntu 22.04 hoặc 24.04, tối thiểu 4 vCPU, 8 GB RAM, 20 GB đĩa trống. Lần build đầu mất khoảng 5–10 phút.
+- Security group / firewall của nhà cung cấp: mở **TCP 80** (hoặc cổng ghi trong `--public-url`), **TCP 8333** (cổng ảnh, đổi bằng `--image-port`) và TCP 22 cho SSH. Không mở 5432, 5000, 5672.
+- Vì sao ảnh có cổng riêng: Clinic ký URL GET cho `BLOB_PUBLIC_ENDPOINT` và trình duyệt tải ảnh thẳng từ đó, không qua gateway (Valet Key, [06-deployment](../../docs/phase2-architecture/06-deployment.md)). Gateway `/api` chỉ được proxy tới Core (rule `gateway-routes-single-source` trong `npm run arch:check`), nên route tới bucket nằm ở một server Nginx khác.
+- Mạng Compose dùng `10.231.240.0/24`. Nếu VM đã có route trùng, script dừng và yêu cầu đặt `PET_NET_PREFIX` khác.
+
+## 3. Đóng gói mã trên máy dev
+
+Chỉ đóng gói commit đã có (không mang theo `node_modules`, `.env*`, dữ liệu benchmark):
+
+```powershell
+cd <thư-mục-repo>
+git -c core.autocrlf=false archive --format=tar.gz -o ..\pet-demo.tar.gz HEAD -- . ":(exclude)benchmarks"
+```
+
+`core.autocrlf=false` giữ LF cho script shell khi đóng gói trên Windows. Gói khoảng 3–4 MB.
+
+## 4. Cài lần đầu
+
+```bash
+# trên VM, sau khi scp pet-demo.tar.gz lên thư mục home
+mkdir -p ~/pet-healthcare && tar -xzf ~/pet-demo.tar.gz -C ~/pet-healthcare
+cd ~/pet-healthcare
+sudo bash deploy/vm/install.sh --public-url http://<IP-công-khai-của-VM>
+sudo bash deploy/vm/seed.sh
+```
+
+- `install.sh` tạo `.env.docker` (mode 600) với mật khẩu, khóa RSA và token ngẫu nhiên. File này chỉ nằm trên VM: không copy về, không dán vào chat, không commit.
+- Cuối `install.sh` có các dòng `ok`/`FAIL`: trang chủ 200, `/api/health` 200, `/health/ready` `/internal/...` `/metrics` 404; trên cổng ảnh `/medical-images/` 403 (bucket nhận request nhưng từ chối truy cập ẩn danh) và `/` 404; chỉ frontend publish ra ngoài loopback.
+- `seed.sh` in tên đăng nhập và mật khẩu chung của các tài khoản demo, đồng thời lưu ở `.vm-private/dev-seed/` (mode 700). Mật khẩu chọn trước được thì đặt `DEV_SEED_PASSWORD` trước lệnh: `sudo DEV_SEED_PASSWORD=... bash deploy/vm/seed.sh`.
+- Mở `http://<IP>` trên trình duyệt, đăng nhập bằng tài khoản vừa in.
+- Kiểm từ máy dev (qua Internet, đúng đường trình duyệt đi). PowerShell: `$env:SMOKE_PASSWORD = "<mật-khẩu-seed>"; node deploy/vm/smoke.mjs http://<IP> --image`. Kỳ vọng `all checks passed`. `--image` để lại một dòng tombstone và nhật ký xóa trong Clinic (ảnh đã xóa); chỉ dùng trên stack demo.
+
+## 5. Vận hành
+
+```bash
+cd ~/pet-healthcare
+sudo bash deploy/vm/compose.sh ps -a
+sudo bash deploy/vm/compose.sh logs --tail 100 clinic-api
+sudo bash deploy/vm/compose.sh stop        # dừng, giữ dữ liệu
+sudo bash deploy/vm/compose.sh start       # bật lại
+```
+
+- Các container có `restart: unless-stopped`, nên VM khởi động lại thì stack tự lên (trừ khi đã `stop`).
+- **IP công khai đổi** (cấp lại floating IP): chạy lại `install.sh --public-url http://<IP-mới>`. Script chỉ sửa `FRONTEND_PORT`, `BLOB_PUBLIC_PORT`, `CORS_ORIGIN`, `BLOB_PUBLIC_ENDPOINT`, `VNPAY_RETURN_URL`, không đổi bí mật hay dữ liệu. URL ảnh đã ký trước đó hết hạn sau tối đa 5 phút; tải lại trang là có URL mới.
+- **Cập nhật bản mới:** đóng gói lại (mục 3), giải nén đè vào `~/pet-healthcare`, chạy lại `install.sh` cùng `--public-url` (và `--image-port` nếu đã đổi). Compose build lại và áp migration còn thiếu. File đã bị xóa trong commit mới vẫn còn trên VM; cần sạch hẳn thì giải nén ra thư mục mới và chuyển `.env.docker`, `.vm-private/` sang (cùng project `pet-demo` nên dùng lại volume cũ).
+- **Không** chạy `down -v`, xóa volume hay seed vào DB đang demo khi chưa hỏi người giữ VM.
+
+## 6. Giới hạn cần nói rõ khi trình bày
+
+- **HTTP, không TLS:** mật khẩu, token và URL ảnh đã ký đi dạng rõ trên mạng. Chỉ dùng tài khoản demo, không dùng mật khẩu thật. Muốn HTTPS cần tên miền và một reverse proxy có chứng chỉ phía trước (chưa có trong gói).
+- **Không phải số đo năng lực:** chạy trên VM chỉ chứng minh hệ thống dựng và phục vụ được qua mạng. Số đo tải nằm ở [báo cáo bridge](../../phase2-plan/bridge/README-20261028.md).
+- **Dữ liệu seed theo ngày chạy:** đặt phòng hotel `pending` tự hủy sau 48 giờ, nên seed trong vòng 48 giờ trước buổi demo ([POST-H-TASKS §3](../../phase2-plan/POST-H-TASKS.md)). `seed.sh` chạy lại không tạo lại booking đã hủy; cần bộ dữ liệu mới thì phải dựng project mới.
+- Thanh toán: VNPAY tắt, chuyển khoản ở chế độ minh họa (`BANK_TRANSFER_DEMO=true`).
+
+## 7. Kiểm tải trên cùng VM (`load/`)
+
+```bash
+cd ~/pet-healthcare
+sudo bash deploy/vm/load/run.sh                                  # 50,100,200,400,800 user, mỗi bậc 180 s
+sudo bash deploy/vm/load/run.sh --stages 50,100,200,400,800,1200,1600
+sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40  # chạy thử quy trình
+```
+
+- Chạy trên project riêng `pet-load` (chỉ loopback, **volume được làm mới mỗi lượt**), không bao giờ trên demo. Demo tạm dừng trong lúc đo để không chia CPU, rồi tự bật lại, kể cả khi lỗi.
+- Fixture `load/fixture.mjs` tạo N chủ nuôi qua API thật (đăng ký, thú cưng có QR, một lịch khám, một đêm hotel). Workload `load/locustfile.py` là mix PCN (đọc danh sách, đặt lịch, báo cứu hộ; think time 0,5–1,5 s).
+- Máy tạo tải (Locust) và bộ lấy mẫu chạy CPU 0; mọi container của `pet-load` chạy các CPU còn lại.
+- `load/docker-compose.load.yml` nới giới hạn theo IP và theo mã QR **chỉ cho pet-load**, vì mọi user ảo đi ra từ một IP. Giới hạn theo tài khoản giữ mặc định.
+- Kết quả ở `.vm-private/load/<thời điểm UTC>/` (có token của fixture nên để riêng tư): `summary.txt`, `report.json` (p50/p95/p99, lỗi, req/s, CPU từng nhóm và từng container theo bậc, bỏ 30 s đầu mỗi bậc), `requests.csv`, `resources.jsonl`.
+- Kết quả 28/11 trên VM 8 vCPU/16 GB: 0 lỗi đến 1600 user; thông lượng bão hòa khoảng 620 req/s từ 800 user trở lên (độ trễ tăng do xếp hàng, không lỗi); p95 22 ms ở 400 user. Nút cổ chai là một tiến trình Core API (cổng vào duy nhất, khoảng 2 core), trong khi cả máy mới dùng 66% CPU.
