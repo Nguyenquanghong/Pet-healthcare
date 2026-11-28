@@ -13,6 +13,7 @@ import {PrismaClient as NotificationClient} from '../../services/notification/sr
 import {createCoreApp} from '../../backend/dist/src/composition/coreApp.js';
 import {AppointmentInvoiceBilling} from '../../backend/dist/src/composition/appointmentBilling.js';
 import {ClinicBillingRemote} from '../../backend/dist/src/infrastructure/http/clinicBillingRemote.js';
+import {classifyClinicFailure} from '../../services/clinic/dist/infrastructure/messaging/messagingErrors.js';
 import {AppointmentBilling} from '../../services/clinic/dist/infrastructure/persistence/runtimeBilling.js';
 import {ClinicInbox} from '../../services/clinic/dist/infrastructure/messaging/inbox.js';
 import {signToken} from '../../backend/dist/src/lib/token.js';
@@ -138,7 +139,7 @@ test('late prepare after durable abort; missing/unavailable Core never releases 
   status(await request('/internal/billing-reservations/'+pending.id+'/release',{base:clinicBases[0],method:'POST',service:credential,token:null,body:[]}),422);
   await close(sourceServer);sourceServer=undefined;try{status(await request('/internal/billing-reservations/'+pending.id+'/release',{base:clinicBases[0],method:'POST',service:credential,token:null,body:{}}),503);assert.equal((await clinic.appointmentReservation.findUniqueOrThrow({where:{operationId:pending.id}})).state,'HELD');}finally{await startSource();}
   await billing.terminal(pending.id,'commit',await remote.prepare(pending,actor));const issued=await core.outboxEvent.findFirstOrThrow({where:{envelope:{path:['aggregateId'],equals:pending.id}}});await inbox.apply(JSON.stringify(issued.envelope));assert.equal(await inbox.apply(JSON.stringify(issued.envelope)),false);
-  const wrong={...issued.envelope,eventId:randomUUID(),eventType:'billing.operation-aborted.v1',payload:{operationId:pending.id,appointmentId:b.id}};await assert.rejects(inbox.apply(JSON.stringify(wrong)));assert.equal(await clinic.inboxEvent.count({where:{eventId:wrong.eventId}}),0);assert.equal((await clinic.appointmentReservation.findUniqueOrThrow({where:{operationId:pending.id}})).state,'INVOICED');
+  const wrong={...issued.envelope,eventId:randomUUID(),eventType:'billing.operation-aborted.v1',payload:{operationId:pending.id,appointmentId:b.id}};await assert.rejects(inbox.apply(JSON.stringify(wrong)),error=>error.message==='BILLING_TERMINAL_CONFLICT'&&classifyClinicFailure(error)==='permanent');assert.equal(await clinic.inboxEvent.count({where:{eventId:wrong.eventId}}),0);assert.equal((await clinic.appointmentReservation.findUniqueOrThrow({where:{operationId:pending.id}})).state,'INVOICED');
 });
 
 test('before-prepare and after-HELD crash states resume through two built leased reconcilers',async()=>{

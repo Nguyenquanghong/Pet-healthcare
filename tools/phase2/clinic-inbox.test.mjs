@@ -56,3 +56,10 @@ test('an event already in the inbox is acknowledged as a duplicate before the ap
   assert.equal(await new ClinicInbox(db).apply(billingEvent({ operationId: randomUUID() }, 'billing.operation-aborted.v1')), false);
   assert.deepEqual(calls, ['inboxEvent.findUnique']);
 });
+
+// T7a: a contradicting billing terminal (BILLING_TERMINAL_CONFLICT, thrown by runtimeBilling.applyBillingTerminal) cannot
+// heal by retrying, so it is dead-lettered at once. A reservation that is not there yet still waits for the retry ladder.
+test('a contradicting billing terminal is permanent; a missing reservation stays transient', () => {
+  assert.equal(classifyClinicFailure(new Error('BILLING_TERMINAL_CONFLICT')), 'permanent');
+  assert.equal(classifyClinicFailure(new Error('BILLING_RESERVATION_REQUIRED')), 'transient');
+});
