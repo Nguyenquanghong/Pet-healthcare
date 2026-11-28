@@ -1,6 +1,6 @@
 # ADR-P16: Triển khai demo trên một VM, mở rộng bằng nhiều instance sau nginx, kèm TLS, giám sát và backup
 
-Ngày 28/11/2026. Trạng thái: **ACCEPTED** ngày 28/11/2026 cho scale-out, giám sát và backup (đã chạy trên VM). Riêng TLS: code sẵn, chờ mở cổng 443 rồi mới bật.
+Ngày 28/11/2026. Trạng thái: **ACCEPTED** ngày 28/11/2026 cho scale-out, giám sát và backup (đã chạy trên VM). TLS bật cùng ngày (`https://85-155-21-228.sslip.io`, chứng chỉ Let's Encrypt hết hạn 26/02/2027).
 
 ## Bối cảnh
 
