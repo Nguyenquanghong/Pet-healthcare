@@ -1,0 +1,122 @@
+"""Stepped load against the deployed stack (deploy/vm), for the load project only.
+
+Workload: the phase-1 PCN mix (benchmarks/kaggle/pcn_locustfile.py) with the bridge study's two changes
+(benchmarks/phase2/kaggle/bridge_locust.py): each booking takes its own 30-minute slot on a 2099+ grid, and each
+rescue report has its own finder phone. Same task weights, same think time (0.5-1.5 s), same 10 s timeout.
+
+Load shape: LOAD_STAGES users (default 50,100,200,400,800), LOAD_STAGE_SECONDS each (default 180), spawned at
+LOAD_SPAWN_RATE users/s. Every request goes to LOAD_REQUESTS as one CSV row; analyze.py reads it.
+"""
+import csv
+import itertools
+import json
+import os
+import time
+import uuid
+from datetime import date, timedelta
+
+from locust import FastHttpUser, LoadTestShape, between, events, task
+
+USERS = json.load(open(os.environ['LOAD_FIXTURE'], encoding='utf-8'))['users']
+STAGES = [int(x) for x in os.environ.get('LOAD_STAGES', '50,100,200,400,800').split(',')]
+STAGE_SECONDS = int(os.environ.get('LOAD_STAGE_SECONDS', '180'))
+SPAWN_RATE = float(os.environ.get('LOAD_SPAWN_RATE', '20'))
+if max(STAGES) > len(USERS):
+    raise SystemExit(f'fixture has {len(USERS)} owners, the top stage needs {max(STAGES)}')
+
+INDEX = itertools.count()
+SLOTS = itertools.count()
+PHONES = itertools.count(1)
+START = None
+ENV = None
+OUT = open(os.environ['LOAD_REQUESTS'], 'w', newline='', encoding='utf-8')
+ROWS = csv.writer(OUT)
+ROWS.writerow(['t', 'users', 'name', 'status', 'ms', 'ok'])
+
+
+def booking_slot():
+    n = next(SLOTS)
+    day = date(2099, 1, 1) + timedelta(days=n // 19)
+    minutes = 8 * 60 + 30 * (n % 19)
+    return day.isoformat(), f'{minutes // 60:02d}:{minutes % 60:02d}'
+
+
+@events.init.add_listener
+def on_init(environment, **kwargs):
+    global ENV
+    ENV = environment
+
+
+@events.test_start.add_listener
+def on_start(environment, **kwargs):
+    global START
+    START = time.monotonic()
+    # Wall clock of t=0, so analyze.py can line up the resource samples (docker stats, /proc/stat) with the stages.
+    with open(os.environ['LOAD_START_FILE'], 'w', encoding='utf-8') as f:
+        f.write(f'{time.time():.3f}')
+
+
+@events.request.add_listener
+def on_request(request_type, name, response_time, response_length, response=None, exception=None, **kwargs):
+    status = getattr(response, 'status_code', 0) if response is not None else 0
+    ROWS.writerow([f'{time.monotonic() - START:.3f}', ENV.runner.user_count if ENV and ENV.runner else 0,
+                   name, status, f'{response_time:.1f}', 0 if exception else 1])
+
+
+@events.quitting.add_listener
+def on_quit(environment, **kwargs):
+    OUT.flush()
+    OUT.close()
+
+
+class Steps(LoadTestShape):
+    def tick(self):
+        stage = int(self.get_run_time() // STAGE_SECONDS)
+        return None if stage >= len(STAGES) else (STAGES[stage], SPAWN_RATE)
+
+
+class Owner(FastHttpUser):
+    wait_time = between(0.5, 1.5)
+    network_timeout = 10.0
+    connection_timeout = 10.0
+
+    def on_start(self):
+        self.fixture = USERS[next(INDEX) % len(USERS)]
+        self.auth = {'Authorization': 'Bearer ' + self.fixture['token']}
+
+    def call(self, method, path, name, expected=200, json_body=None, auth=True):
+        headers = dict(self.auth) if auth else {}
+        if method == 'POST':
+            headers['Idempotency-Key'] = str(uuid.uuid4())
+        with self.client.request(method, path, name=name, headers=headers, json=json_body, catch_response=True) as r:
+            if r.status_code != expected:
+                r.failure(f'HTTP {r.status_code}')
+
+    @task(4)
+    def pets(self): self.call('GET', '/api/pets', 'GET pets')
+
+    @task(2)
+    def appointments(self): self.call('GET', '/api/appointments', 'GET appointments')
+
+    @task(2)
+    def medical(self): self.call('GET', f"/api/medical-records?petId={self.fixture['petId']}", 'GET medical by pet')
+
+    @task(1)
+    def hotel(self): self.call('GET', '/api/hotel-bookings', 'GET hotel')
+
+    @task(1)
+    def invoices(self): self.call('GET', '/api/invoices', 'GET invoices')
+
+    @task(1)
+    def notifications(self): self.call('GET', '/api/notifications', 'GET notifications')
+
+    @task(2)
+    def book(self):
+        day, slot = booking_slot()
+        self.call('POST', '/api/appointments', 'POST appointment', 201,
+                  {'petId': self.fixture['petId'], 'type': 'general_checkup', 'serviceName': 'Khám định kỳ', 'date': day, 'time': slot})
+
+    @task(1)
+    def rescue(self):
+        self.call('POST', f"/api/public/pets/{self.fixture['qrToken']}/rescue-reports", 'POST rescue report', 201,
+                  {'finderPhone': f'0{next(PHONES):09d}', 'location': 'Công viên gần nhà'}, auth=False)

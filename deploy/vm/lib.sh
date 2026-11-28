@@ -16,9 +16,11 @@ env_set() {
   if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; fi
 }
 
+# EXTRA_COMPOSE: one more overlay, used only by the load project (deploy/vm/load/run.sh).
 compose() {
   docker compose -p "$PROJECT" --env-file "$ENV_FILE" \
-    -f docker-compose.yml -f docker-compose.phase2.yml -f deploy/vm/docker-compose.vm.yml "$@"
+    -f docker-compose.yml -f docker-compose.phase2.yml -f deploy/vm/docker-compose.vm.yml \
+    ${EXTRA_COMPOSE:+-f "$EXTRA_COMPOSE"} "$@"
 }
 
 in_repo_root() {

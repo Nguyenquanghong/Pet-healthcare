@@ -1,0 +1,19 @@
+# Fourth overlay, for the load project (pet-load) only, never the demo: every virtual user of the load test comes
+# from one generator address, so the per-IP and per-QR limits (which assume one person per address) would refuse
+# the test itself. They are raised here, as the VM bridge study did (bridge_study.py H_LIMITS). The per-account
+# limits (API_READ_ACTOR_LIMIT 600/min, API_WRITE_ACTOR_LIMIT 120/min) stay at their defaults.
+x-load-limits: &load-limits
+  API_READ_IP_LIMIT: "1000000"
+  API_WRITE_IP_LIMIT: "1000000"
+  AUTH_REGISTER_IP_LIMIT: "1000000"
+  AUTH_LOGIN_IP_LIMIT: "1000000"
+  RESCUE_REPORT_IP_LIMIT: "1000000"
+  RESCUE_REPORT_TOKEN_LIMIT: "1000000"
+  RESCUE_REPORT_TOKEN_DAILY_LIMIT: "1000000"
+services:
+  api:
+    environment: *load-limits
+  clinic-api:
+    environment: *load-limits
+  notification-api:
+    environment: *load-limits
