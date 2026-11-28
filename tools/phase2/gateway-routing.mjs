@@ -35,7 +35,7 @@ const CORE_APP='backend/src/composition/coreApp.ts';
 const MAX_DAYS=60;
 const SERVICES=['core','clinic','notification'];
 
-// The places (nine). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
+// The places (ten). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
 // (the bridge study's direct and core-ingress topologies), so it is two places, `stack.mjs#direct` and `stack.mjs#core-ingress`, with the
 // same `file` and a `template` each; places that share a file must have different templates. `topology` is a key of gatewayTopologies:
 // core-ingress sends every /api path to Core; direct sends each owned prefix straight to its service. `template` picks the nginx text
@@ -47,6 +47,9 @@ const PAUSED=String.raw`paused?'if ($request_method !~ ^(GET|HEAD|OPTIONS)$) {re
 const PAUSED_AS=String.raw`if ($request_method !~ ^(GET|HEAD|OPTIONS)$) {return 503 '{"error":"Migration maintenance; retry later."}';}`;
 export const ROUTING_PLACES=[
   {id:'frontend/nginx/default.conf.template',kind:'nginx',topology:'core-ingress',port:'8080',targets:[[/^http:\/\/api:\$\{API_PORT\}$/,'core']]},
+  // The one-VM demo (deploy/vm): same gateway as the compose template; its second server (listen 8333, the medical-image Valet Key
+  // endpoint) is not an /api route and is not read here.
+  {id:'deploy/vm/frontend.conf.template',kind:'nginx',topology:'core-ingress',port:'8080',targets:[[/^http:\/\/api:\$\{API_PORT\}$/,'core']]},
   {id:'deploy/phase2/nginx.split.conf.example',kind:'nginx',topology:'direct',port:'8080',targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^http:\/\/notification$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#direct',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'direct',template:/const directConfig=`([^`]*)`/,outsideProxyPass:3,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''},{expr:'origins.notification'}],targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^\$\{origins\.notification\}$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#core-ingress',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'core-ingress',template:/const coreIngressConfig=`([^`]*)`/,outsideProxyPass:5,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''}],targets:[[/^http:\/\/core$/,'core']]},

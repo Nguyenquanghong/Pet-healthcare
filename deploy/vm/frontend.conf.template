@@ -1,0 +1,57 @@
+# VM demo variant of frontend/nginx/default.conf.template (mounted by deploy/vm/docker-compose.vm.yml).
+# Same SPA and /api server; adds a second, read-only server for presigned medical-image URLs.
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+
+    # Same paths the split gateway hides (deploy/phase2/nginx.split.conf.example); never the SPA fallback.
+    location ~ ^/(internal|metrics|health) { return 404; }
+
+    location /api/ {
+        # Medical images are base64 JSON, up to 5 MB of file (about 7 MB); Core and Clinic accept 8 MB.
+        client_max_body_size 8m;
+        proxy_pass http://api:${API_PORT};
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Forwarded "";
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+
+# Medical-image endpoint (Valet Key), a separate server so the /api gateway above stays Core-only
+# (rule gateway-routes-single-source). Clinic signs GET URLs for BLOB_PUBLIC_ENDPOINT = http://<host>:<this port>.
+# SigV4 covers the Host header, so it is passed through unchanged. Read only, and only by query-string signature:
+# an Authorization header is dropped, so the bucket never sees a header-signed request from outside.
+server {
+    listen 8333;
+    server_name _;
+    server_tokens off;
+
+    location ^~ /medical-images/ {
+        limit_except GET { deny all; }
+        proxy_pass http://blob:8333;
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        add_header Cache-Control "private, max-age=60";
+    }
+
+    location / { return 404; }
+}

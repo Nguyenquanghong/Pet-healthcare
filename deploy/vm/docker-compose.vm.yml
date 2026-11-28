@@ -1,0 +1,33 @@
+# One-VM demo overlay. Use WITH docker-compose.yml and docker-compose.phase2.yml, through deploy/vm/compose.sh
+# (or deploy/vm/install.sh), never alone. See deploy/vm/README.md.
+#
+# Only the frontend Nginx listens on a public interface, on two ports: the web port serves the SPA and forwards
+# /api to Core (the gateway, Core only); the image port forwards presigned GETs to the bucket (Valet Key), so
+# BLOB_PUBLIC_ENDPOINT is http://<host>:<image port> and the bucket itself is not published. Core's database stays
+# on loopback (dev:seed needs it there); Core's API port is not published at all.
+services:
+  frontend:
+    ports: !override
+      - "${FRONTEND_BIND:-0.0.0.0}:${FRONTEND_PORT:?Run deploy/vm/install.sh}:8080"
+      - "${FRONTEND_BIND:-0.0.0.0}:${BLOB_PUBLIC_PORT:?Run deploy/vm/install.sh}:8333"
+    volumes:
+      - ./deploy/vm/frontend.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      blob:
+        condition: service_healthy
+
+  api:
+    ports: !reset []
+    environment:
+      CORS_ORIGIN: ${CORS_ORIGIN:?Run deploy/vm/install.sh --public-url ...}
+
+  clinic-api:
+    environment:
+      BLOB_PUBLIC_ENDPOINT: ${BLOB_PUBLIC_ENDPOINT:?Run deploy/vm/install.sh --public-url ...}
+
+  clinic-worker:
+    environment:
+      BLOB_PUBLIC_ENDPOINT: ${BLOB_PUBLIC_ENDPOINT:?Run deploy/vm/install.sh --public-url ...}
+
+  blob:
+    ports: !reset []

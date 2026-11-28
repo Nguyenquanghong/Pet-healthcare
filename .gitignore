@@ -42,3 +42,6 @@ __pycache__/
 /phase2-plan/evidence/arch-metrics-*/
 /phase2-plan/evidence/k*-gates-*/
 
+
+# VM demo: dev-seed credentials written by deploy/vm/seed.sh
+.vm-private/
