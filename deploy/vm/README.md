@@ -1,6 +1,6 @@
 # Chạy bản demo trên một VM Linux
 
-Gói này dựng toàn bộ hệ thống tách service (Core, Clinic, Notification, frontend) trên **một VM Ubuntu** bằng Docker Compose ở chế độ strict, giống [README gốc](../../README.md) nhưng mở ra Internet chỉ qua Nginx của frontend, trên **hai cổng**: cổng web (mặc định 80) và cổng ảnh y tế (mặc định 8333). Dùng cho demo và bảo vệ, **không phải môi trường production**: không HTTPS, không HA, một PostgreSQL server cho cả ba DB (xem [06-deployment](../../docs/phase2-architecture/06-deployment.md)).
+Gói này dựng toàn bộ hệ thống tách service (Core, Clinic, Notification, frontend) trên **một VM Ubuntu** bằng Docker Compose ở chế độ strict, giống [README gốc](../../README.md) nhưng mở ra Internet chỉ qua Nginx của frontend, trên cổng web (80, cùng 443 khi bật HTTPS ở mục 11) và cổng ảnh y tế (mặc định 8333). Dùng cho demo và bảo vệ, **không phải môi trường production**: không HA, một PostgreSQL server cho cả ba DB (xem [06-deployment](../../docs/phase2-architecture/06-deployment.md)).
 
 ## 1. Gói gồm gì
 
@@ -11,7 +11,12 @@ Gói này dựng toàn bộ hệ thống tách service (Core, Clinic, Notificati
 | `install.sh` | Cài Docker Engine nếu thiếu (Ubuntu), tạo file env riêng tư một lần, chạy `prepare-phase2.mjs`, build và bật stack, rồi tự kiểm |
 | `smoke.mjs` | Kiểm từ máy ngoài (Node 18+, không cần cài gói): trang web, đường bị ẩn, đăng nhập nhân viên, danh sách của ba service; `--image` thử upload rồi tải ảnh qua URL ký |
 | `seed.sh` | Nạp dữ liệu demo bằng `tools/phase2/dev-seed.mjs` (đánh dấu DB mới rồi seed; chạy lại không nhân đôi) |
-| `compose.sh` | `docker compose` với đúng project, env và ba file compose; chặn `-v`/`--volumes` |
+| `compose.sh` | `docker compose` với đúng project, env và các file compose (thêm overlay TLS khi có `TLS_DOMAIN`); chặn `-v`/`--volumes` |
+| `docker-compose.tls.yml`, `frontend-tls.conf.template`, `tls-renew.sh` | HTTPS (mục 11): gateway TLS 8443, ảnh qua TLS, HTTP chỉ còn ACME và 302; chứng chỉ trong volume `pet-tls-certs`; gia hạn bằng cron hằng ngày |
+| `clinic-gateway.conf` | Nginx nội bộ chia lời gọi Core → các instance Clinic (không publish) |
+| `observability/` | Prometheus và Grafana (mục 9) |
+| `backup.sh`, `restore-drill.sh`, `pull-backups.sh` | Backup mỗi giờ, diễn tập khôi phục, chép ra ngoài VM (mục 10) |
+| `load/` | Kiểm tải theo bậc và các kịch bản tranh tài nguyên Tết, tiêm dại (mục 7, 8) |
 
 ## 2. Chuẩn bị VM
 
@@ -58,13 +63,13 @@ sudo bash deploy/vm/compose.sh start       # bật lại
 ```
 
 - Các container có `restart: unless-stopped`, nên VM khởi động lại thì stack tự lên (trừ khi đã `stop`).
-- **IP công khai đổi** (cấp lại floating IP): chạy lại `install.sh --public-url http://<IP-mới>`. Script chỉ sửa `FRONTEND_PORT`, `BLOB_PUBLIC_PORT`, `CORS_ORIGIN`, `BLOB_PUBLIC_ENDPOINT`, `VNPAY_RETURN_URL`, không đổi bí mật hay dữ liệu. URL ảnh đã ký trước đó hết hạn sau tối đa 5 phút; tải lại trang là có URL mới.
+- **IP công khai đổi** (cấp lại floating IP): chạy lại `install.sh --public-url http://<IP-mới>` (hoặc `https://<a-b-c-d>.sslip.io` theo IP mới). Script chỉ sửa `FRONTEND_PORT`, `BLOB_PUBLIC_PORT`, `CORS_ORIGIN`, `BLOB_PUBLIC_ENDPOINT`, `VNPAY_RETURN_URL`, `TLS_DOMAIN`, không đổi bí mật hay dữ liệu. URL ảnh đã ký trước đó hết hạn sau tối đa 5 phút; tải lại trang là có URL mới.
 - **Cập nhật bản mới:** đóng gói lại (mục 3), giải nén đè vào `~/pet-healthcare`, chạy lại `install.sh` cùng `--public-url` (và `--image-port` nếu đã đổi). Compose build lại và áp migration còn thiếu. File đã bị xóa trong commit mới vẫn còn trên VM; cần sạch hẳn thì giải nén ra thư mục mới và chuyển `.env.docker`, `.vm-private/` sang (cùng project `pet-demo` nên dùng lại volume cũ).
 - **Không** chạy `down -v`, xóa volume hay seed vào DB đang demo khi chưa hỏi người giữ VM.
 
 ## 6. Giới hạn cần nói rõ khi trình bày
 
-- **HTTP, không TLS:** mật khẩu, token và URL ảnh đã ký đi dạng rõ trên mạng. Chỉ dùng tài khoản demo, không dùng mật khẩu thật. Muốn HTTPS cần tên miền và một reverse proxy có chứng chỉ phía trước (chưa có trong gói).
+- **Khi chạy HTTP:** mật khẩu, token và URL ảnh đã ký đi dạng rõ, và trang không phải secure context. Nên bật HTTPS (mục 11); nếu không thì chỉ dùng tài khoản demo.
 - **Không phải số đo năng lực:** chạy trên VM chỉ chứng minh hệ thống dựng và phục vụ được qua mạng. Số đo tải nằm ở [báo cáo bridge](../../phase2-plan/bridge/README-20261028.md).
 - **Dữ liệu seed theo ngày chạy:** đặt phòng hotel `pending` tự hủy sau 48 giờ, nên seed trong vòng 48 giờ trước buổi demo ([POST-H-TASKS §3](../../phase2-plan/POST-H-TASKS.md)). `seed.sh` chạy lại không tạo lại booking đã hủy; cần bộ dữ liệu mới thì phải dựng project mới.
 - Thanh toán: VNPAY tắt, chuyển khoản ở chế độ minh họa (`BANK_TRANSFER_DEMO=true`).
@@ -133,4 +138,4 @@ bash deploy/vm/pull-backups.sh <khóa ssh> ubuntu@<IP> <thư mục riêng, ngoà
 sudo bash deploy/vm/install.sh --public-url https://<a-b-c-d>.sslip.io   # cần mở cổng 80, 443 và cổng ảnh
 ```
 
-Nginx tự kết thúc TLS bằng chứng chỉ Let's Encrypt (cấp qua cổng 80, không gửi e-mail). Cổng 80 chỉ còn chuyển hướng sang HTTPS. Muốn quay lại HTTP thì chạy lại install với `--public-url http://<IP>`. Chạy lại install khi chứng chỉ còn dưới 30 ngày là gia hạn luôn.
+Nginx tự kết thúc TLS bằng chứng chỉ Let's Encrypt (cấp qua cổng 80, không gửi e-mail). Cổng 80 chỉ còn phục vụ ACME và chuyển hướng 302 về đúng tên miền. Chứng chỉ và khóa nằm trong volume Docker `pet-tls-certs`, chỉ root và container đọc được. `tls-renew.sh` chạy hằng ngày (cron `/etc/cron.d/pet-healthcare-tls`), certbot chỉ gia hạn khi còn dưới 30 ngày. Muốn quay lại HTTP thì chạy lại install với `--public-url http://<IP>`; cron gia hạn tự gỡ.

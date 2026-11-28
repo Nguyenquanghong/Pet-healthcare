@@ -45,3 +45,5 @@ __pycache__/
 
 # VM demo: dev-seed credentials written by deploy/vm/seed.sh
 .vm-private/
+# VM load project env file (deploy/vm/load/run.sh): holds its database password and JWT keys
+.env.load

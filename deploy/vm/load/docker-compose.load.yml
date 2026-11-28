@@ -1,7 +1,9 @@
 # Fourth overlay, for the load project (pet-load) only, never the demo: every virtual user of the load test comes
 # from one generator address, so the per-IP and per-QR limits (which assume one person per address) would refuse
-# the test itself. They are raised here, as the VM bridge study did (bridge_study.py H_LIMITS). The per-account
-# limits (API_READ_ACTOR_LIMIT 600/min, API_WRITE_ACTOR_LIMIT 120/min) stay at their defaults.
+# the test itself. They are raised here, as the VM bridge study did (bridge_study.py H_LIMITS). Clinic gets them too:
+# since a37e9b3 it counts each client by the address Core passes on, and here that is the generator's one address.
+# The per-account limits (API_READ_ACTOR_LIMIT 600/min, API_WRITE_ACTOR_LIMIT 120/min) stay at their defaults.
+# That Clinic tells clients apart is checked by test:docker:ingress ("Clinic counts each client behind Core").
 x-load-limits: &load-limits
   API_READ_IP_LIMIT: "1000000"
   API_WRITE_IP_LIMIT: "1000000"

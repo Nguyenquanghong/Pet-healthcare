@@ -28,9 +28,11 @@ mkdir -p "$OUT"
 chmod 700 .vm-private "$OUT"
 
 MARKED=$(compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "SELECT to_regclass('public.dev_seed_marker') IS NOT NULL")
+# Passed by name (-e NAME), so the password is not on the docker command line (ps shows command lines).
+export DEV_SEED_DATABASE_URL="postgresql://nipopeto:$PW@127.0.0.1:$DB_PORT/nipopeto?schema=public"
 run_seed() {
   docker run --rm --network host \
-    -e DEV_SEED_DATABASE_URL="postgresql://nipopeto:$PW@127.0.0.1:$DB_PORT/nipopeto?schema=public" \
+    -e DEV_SEED_DATABASE_URL \
     -e DEV_SEED_API_URL="$API_URL" ${TLS_DOMAIN:+-e NODE_TLS_REJECT_UNAUTHORIZED=0} \
     ${DEV_SEED_PASSWORD:+-e DEV_SEED_PASSWORD} \
     --mount "type=bind,source=$(host_path "$PWD/tools/phase2/dev-seed.mjs"),target=/work/tools/phase2/dev-seed.mjs,readonly" \

@@ -43,6 +43,16 @@ Các rule kiến trúc vẫn giữ nguyên:
 - **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 7/7 bất biến.
 - **Backup** (QS-30): khôi phục 3 DB trong 12 s, số dòng khớp.
 
+## Rà soát độc lập sau khi triển khai (28/11)
+
+Một agent rà soát (code-reviewer) đọc lại toàn bộ thay đổi; mỗi phát hiện được kiểm chứng trước khi sửa, và mỗi chặng sửa là một commit riêng.
+
+- **Giới hạn theo client ở Clinic thực chất là một bucket chung** (lỗi có từ trước, không riêng VM). Clinic chỉ thấy IP của Core, nên khi chạy kịch bản tiêm dại với giới hạn mặc định, cả hệ thống nhận 429. Đã sửa: Core chuyển IP client qua `X-Forwarded-For` (luôn là giá trị Core xác định), Clinic và Notification chỉ tin dải của Core (`a37e9b3`); ca kiểm mới trong `test:docker:ingress`.
+- **Diễn tập khôi phục vẫn báo PASS khi bản backup hỏng** (`( … ) && echo` dưới `set -e`). Đã sửa, kèm thư mục `.partial`, `flock`, bản chép ra ngoài chỉ lấy tên cuối cùng khi sha256 khớp (`1b525d4`, `cb7f93c`).
+- **Bất biến của kịch bản** một phần do DB tự bảo đảm. Đã thêm kiểm có sức phân biệt: số 201 của API bằng số trong DB, và bấm đúp ra cùng một bản ghi; `run.sh` exit 1 khi có FAIL (`fdbe24b`).
+- **TLS:** khóa từng đọc được qua nhóm gid 101 (trên VM là `lxd`), chưa có gia hạn tự động, redirect 301 bị trình duyệt nhớ, và nginx có thể phát lại PUT/DELETE sang instance khác. Đã sửa (`06ade0c`).
+- **Fitness function** chỉ nhận ra Core theo tên upstream. Đã thêm rule `gateway-upstream-is-core` (`99b23fb`).
+
 ## Phương án đã cân nhắc
 
 - **Serverless (kiểu Lambda):** không chọn.
@@ -57,8 +67,8 @@ Các rule kiến trúc vẫn giữ nguyên:
 ## Hệ quả và giới hạn
 
 - Vẫn **một VM và một PostgreSQL cho mỗi DB**: không có HA, máy chết thì dừng.
-- Backup nằm cùng đĩa với dữ liệu, chưa chép ra ngoài VM.
+- Backup chép ra ngoài VM bằng `pull-backups.sh`, hiện chạy tay. Drill chưa kiểm grants và chưa khởi động lại stack trên dữ liệu khôi phục.
 - Mỗi lượt đo chỉ có **một máy tạo tải, một IP**. Giới hạn theo IP và theo mã QR được nới riêng cho `pet-load`.
 - Số đo là mô tả, không phải nghiệm thu công suất. Tải thật của một phòng khám hay một phường thấp hơn trần nhiều; giá trị chính là **tính đúng khi tranh chấp**.
 - Giới hạn đọc đếm theo từng instance: N instance cho phép tối đa N lần ngưỡng đọc (đã ghi trong 06-deployment).
-- Chứng chỉ Let's Encrypt hết hạn sau 90 ngày; gia hạn bằng cách chạy lại `install.sh` khi còn dưới 30 ngày.
+- Chứng chỉ Let's Encrypt (90 ngày) được `tls-renew.sh` gia hạn tự động bằng cron hằng ngày.
