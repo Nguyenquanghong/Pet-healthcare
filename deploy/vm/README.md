@@ -139,3 +139,24 @@ sudo bash deploy/vm/install.sh --public-url https://<a-b-c-d>.sslip.io   # cần
 ```
 
 Nginx tự kết thúc TLS bằng chứng chỉ Let's Encrypt (cấp qua cổng 80, không gửi e-mail). Cổng 80 chỉ còn phục vụ ACME và chuyển hướng 302 về đúng tên miền. Chứng chỉ và khóa nằm trong volume Docker `pet-tls-certs`, chỉ root và container đọc được. `tls-renew.sh` chạy hằng ngày (cron `/etc/cron.d/pet-healthcare-tls`), certbot chỉ gia hạn khi còn dưới 30 ngày. Muốn quay lại HTTP thì chạy lại install với `--public-url http://<IP>`; cron gia hạn tự gỡ.
+
+## 12. Co giãn theo mùa: cùng hệ thống, cùng dữ liệu, chỉ đổi máy và số instance
+
+Phần lớn thời gian trong năm, tải của một phòng khám chỉ vài request mỗi giây; cao điểm Tết hay đợt tiêm thì biết trước ngày. Không đổi kiến trúc qua lại (mỗi lần đổi là một lần chuyển dữ liệu); chỉ đổi kích thước VM và số instance. Dữ liệu nằm nguyên trên đĩa VM.
+
+| Thời kỳ | VM | `install.sh --size` | Số đo (VM FPT, `pet-load`, 0 lỗi) |
+|---|---|---|---|
+| Ngày thường | 4 vCPU / 8 GB | `small` (1 Core + 1 Clinic) | Stack ghim vào 4 CPU: 400 user, 392 req/s, p95 50 ms, 4 CPU dùng 67%; kịch bản Tết 9/9, tiêm dại 8/8; tổng RAM các container tối đa khoảng 1,8 GB |
+| Tết, đợt tiêm đã báo trước, dịch bùng phát | 8–16 vCPU | `peak` (2 Core + 2 Clinic) | 8 vCPU: 800 user, 768 req/s, p95 105 ms; trần khoảng 780 req/s (ADR-P16) |
+
+Số "ngày thường" đo trên VM 8 vCPU nhưng chỉ cho stack dùng 4 CPU (`run.sh --server-cpus 1-4`). RAM, đĩa và mạng vẫn là của máy lớn, nên cần đo lại khi đã resize thật.
+
+**Trước cao điểm** (1–2 tuần trước Tết, hoặc khi phường báo lịch tiêm):
+
+1. Trên console FPT: tắt VM, resize lên cấu hình lớn, bật lại. Đĩa và floating IP giữ nguyên; container tự lên. Gián đoạn vài phút, nên làm ban đêm.
+2. `sudo bash deploy/vm/install.sh --public-url https://<tên-miền> --size peak`
+3. Kiểm: `sudo bash deploy/vm/load/run.sh --scenario tet` (chạy trên `pet-load`, demo tạm dừng rồi tự bật lại), xem Grafana (mục 9).
+
+**Sau cao điểm:** `install.sh ... --size small`, rồi resize VM về 4 vCPU.
+
+**Tải tăng bất ngờ (dịch bệnh):** tăng dần qua nhiều ngày, không trong vài giây. Theo dõi p95 và CPU trên Grafana và theo ngưỡng cảnh báo trong `deploy/phase2/alerts.json`, rồi nâng cấu hình như trên. Tự động hóa hoàn toàn (tự thêm instance, tự thêm máy) là việc của Kubernetes (HPA, cluster autoscaler); xem phần phương án trong ADR-P16.
