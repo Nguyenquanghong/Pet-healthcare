@@ -4,6 +4,7 @@
 #   sudo bash deploy/vm/load/run.sh                          # 50,100,200,400,800 users, 180 s each
 #   sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40     # quick dry run of the pipeline
 #   sudo bash deploy/vm/load/run.sh --scenario tet           # Tết hotel rush: contention for rooms (tet-rush.mjs)
+#   sudo bash deploy/vm/load/run.sh --scenario vaccine       # free rabies vaccination day: Clinic slots (vaccine-rush.mjs)
 #                                                            # then database invariants checked with SQL (TET_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
@@ -26,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
-[[ "$SCENARIO" =~ ^(steps|tet)$ ]] || { echo "--scenario steps|tet" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet|vaccine)$ ]] || { echo "--scenario steps|tet|vaccine" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
@@ -109,6 +110,37 @@ if [ "$SCENARIO" = tet ]; then
     python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; print(("PASS" if s["server_errors"]==0 else "FAIL")+" no 5xx or transport error ("+str(s["server_errors"])+")"); print(("PASS" if r["refilled"]==r["cancelled"] else "FAIL")+" released rooms resold exactly ("+str(r["refilled"])+" of "+str(r["cancelled"])+")")' "$OUT/tet-summary.json"
   } | tee "$OUT/tet-verdict.txt"
   cat "$OUT/tet-nights.txt"
+  exit 0
+fi
+
+if [ "$SCENARIO" = vaccine ]; then
+  VAX_DAY=${VAX_DAY:-2026-12-21}
+  echo "== free rabies vaccination day $VAX_DAY (Clinic slots)"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e VAX_DAY="$VAX_DAY" ${VAX_USERS:+-e VAX_USERS} ${VAX_BURST_SECONDS:+-e VAX_BURST_SECONDS} \
+    node:24-bookworm-slim node /load/vaccine-rush.mjs "$BASE" /out > "$OUT/vaccine.log" 2>&1 \
+    || { tail -n 20 "$OUT/vaccine.log"; fail "vaccine-rush.mjs failed; see $OUT/vaccine.log"; }
+  head -n 1 "$OUT/vaccine.log"
+  # Clinic's own database: slot usage (trigger) against the active appointments of that day.
+  q() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
+  ON_DAY="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$VAX_DAY'"
+  ACTIVE="status NOT IN ('cancelled', 'no_show')"
+  q "SELECT to_char(slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'), booked, capacity FROM appointment_slot_usage WHERE $ON_DAY ORDER BY slot_start" > "$OUT/vaccine-slots.txt"
+  OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
+  ROWS=$(q "SELECT count(*) FROM appointment_slot_usage WHERE $ON_DAY")
+  NOT_FULL=$(q "SELECT count(*) FROM appointment_slot_usage WHERE $ON_DAY AND booked < capacity")
+  DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
+  DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM appointments WHERE $ACTIVE AND appointment_date = DATE '$VAX_DAY' GROUP BY pet_id HAVING count(*) > 1) x")
+  TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE $ON_DAY")
+  verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
+  {
+    verdict "no slot above capacity" "$OVER" 0
+    verdict "every slot of the day filled (19 slots x 2 = 38)" "$NOT_FULL/$ROWS/$TOTAL" "0/19/38"
+    verdict "trigger count equals active appointments" "$DRIFT" 0
+    verdict "no pet booked twice that day (double-click, reload)" "$DUP" 0
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; print(("PASS" if s["server_errors"]==0 else "FAIL")+" no 5xx or transport error ("+str(s["server_errors"])+")"); print(("PASS" if r["refilled"]==r["cancelled"] else "FAIL")+" released places rebooked exactly ("+str(r["refilled"])+" of "+str(r["cancelled"])+")"); print(("PASS" if s["accepted_wave1_total"]==38 else "FAIL")+" API answers agree with the database (201 x "+str(s["accepted_wave1_total"])+", want 38)")' "$OUT/vaccine-summary.json"
+  } | tee "$OUT/vaccine-verdict.txt"
   exit 0
 fi
 
