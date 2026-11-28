@@ -5,7 +5,7 @@
 Cách dùng:
 
 - Nhận việc: điền **Người nhận** và **Hạn**, đổi trạng thái sang `ĐANG LÀM`. Chưa phân công thì để `—`.
-- Trạng thái: `CHƯA NHẬN`, `ĐANG LÀM`, `CHỜ REVIEW`, `XONG`, `CHƯA XÁC NHẬN` (đã thử nhưng chưa tái hiện được hoặc chưa đủ bằng chứng).
+- Trạng thái: `CHƯA NHẬN`, `ĐÃ NHẬN` (có người nhận, chưa bắt đầu), `ĐANG LÀM`, `CHỜ REVIEW`, `XONG`, `CHƯA XÁC NHẬN` (đã thử nhưng chưa tái hiện được hoặc chưa đủ bằng chứng).
 - **Bằng chứng:** ngày, HEAD đã kiểm, lệnh, exit/PASS/FAIL/SKIP và link log, commit hoặc PR. Ô trống không có nghĩa PASS. Không ghi token hay mật khẩu.
 
 ## 1. Bảng việc
@@ -14,14 +14,14 @@ Cách dùng:
 | --- | ------------------------------------------------------------------------------------ | --------------- | ---------- | --- | ---------- | ------------------------------------------------------------------- |
 | T1  | Tái hiện slot, prepare–undo, commit–abort trên máy riêng                             | Clinic          | —          | —   | CHƯA NHẬN  | —                                                                   |
 | T2  | Tái hiện replay sau read/delete và notification outage trên UI                       | Notification/UI | —          | —   | CHƯA NHẬN  | —                                                                   |
-| T3  | Review gói tích hợp, source receipt, phân loại baseline local                        | Core/tích hợp   | —          | —   | CHƯA NHẬN  | —                                                                   |
+| T3  | Review gói tích hợp, source receipt, phân loại baseline local                        | Core/tích hợp   | Kenn       | —   | ĐÃ NHẬN    | —                                                                   |
 | T4  | P8 kiểm chứng chéo: screening rồi workload B0–B3                                     | Cả nhóm         | —          | —   | CHƯA NHẬN  | Kế hoạch: [04-validation-and-cutover](04-validation-and-cutover.md) |
-| T5  | Diễn tập demo trên bản hiện tại: E2E thật, hành trình UI, kịch bản kiến trúc 10 phút | Core/tích hợp   | —          | —   | CHƯA NHẬN  | Chỉ có kết quả lịch sử: E2E 18/18 ngày 12/11, chưa chạy lại         |
-| T6  | Phương án dự phòng: video và ảnh chụp lượt diễn tập thành công                       | Core/tích hợp   | —          | —   | CHƯA NHẬN  | — (phụ thuộc T5)                                                    |
+| T5  | Diễn tập demo trên bản hiện tại: E2E thật, hành trình UI, kịch bản kiến trúc 10 phút | Core/tích hợp   | Kenn       | —   | ĐÃ NHẬN    | Chỉ có kết quả lịch sử: E2E 18/18 ngày 12/11, chưa chạy lại         |
+| T6  | Phương án dự phòng: video và ảnh chụp lượt diễn tập thành công                       | Core/tích hợp   | Kenn       | —   | ĐÃ NHẬN    | — (phụ thuộc T5)                                                    |
 | T7a | Nghiệp vụ treo: hành vi `BILLING_TERMINAL_CONFLICT`                                  | Clinic          | —          | —   | CHƯA NHẬN  | —                                                                   |
 | T7b | Nghiệp vụ treo: ẩn `internalNote` theo vai trò                                       | Clinic          | —          | —   | CHƯA NHẬN  | —                                                                   |
 | T7c | Nghiệp vụ treo: ngày trong fixture hotel                                             | Clinic          | —          | —   | CHƯA NHẬN  | —                                                                   |
-| T8  | Dọn DB demo, chỉ tạo dữ liệu demo bằng `dev:seed` (xem §3)                           | Core/tích hợp   | —          | —   | CHƯA NHẬN  | —                                                                   |
+| T8  | Dọn DB demo, chỉ tạo dữ liệu demo bằng `dev:seed` (xem §3)                           | Core/tích hợp   | Kenn       | —   | ĐÃ NHẬN    | —                                                                   |
 
 T1–T3 là phần tiếp nhận độc lập của mốc H (mục tiêu G9 trong báo cáo 12/11: người nhận dựng lại được trên máy riêng). T1–T4 cùng thuộc chặng P8.
 
