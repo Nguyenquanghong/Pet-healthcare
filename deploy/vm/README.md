@@ -121,6 +121,12 @@ sudo bash deploy/vm/restore-drill.sh           # khôi phục bản mới nhất
 
 Bản backup nằm cùng đĩa với dữ liệu. Nó bảo vệ khi xóa nhầm hay hỏng dữ liệu, nhưng không bảo vệ khi mất đĩa VM; muốn vậy phải chép bản backup ra ngoài.
 
+Chép ra ngoài VM, chạy từ máy khác (Git Bash hoặc Linux); script kiểm sha256 ở nơi nhận:
+
+```bash
+bash deploy/vm/pull-backups.sh <khóa ssh> ubuntu@<IP> <thư mục riêng, ngoài Git> 3
+```
+
 ## 11. HTTPS
 
 ```bash
