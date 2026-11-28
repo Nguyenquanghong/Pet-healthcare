@@ -84,3 +84,47 @@ sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40  # chạy thử
 - `load/docker-compose.load.yml` nới giới hạn theo IP và theo mã QR **chỉ cho pet-load**, vì mọi user ảo đi ra từ một IP. Giới hạn theo tài khoản giữ mặc định.
 - Kết quả ở `.vm-private/load/<thời điểm UTC>/` (có token của fixture nên để riêng tư): `summary.txt`, `report.json` (p50/p95/p99, lỗi, req/s, CPU từng nhóm và từng container theo bậc, bỏ 30 s đầu mỗi bậc), `requests.csv`, `resources.jsonl`.
 - Kết quả 28/11 trên VM 8 vCPU/16 GB: 0 lỗi đến 1600 user; thông lượng bão hòa khoảng 620 req/s từ 800 user trở lên (độ trễ tăng do xếp hàng, không lỗi); p95 22 ms ở 400 user. Nút cổ chai là một tiến trình Core API (cổng vào duy nhất, khoảng 2 core), trong khi cả máy mới dùng 66% CPU.
+
+## 8. Kiểm bài toán thật: tranh tài nguyên
+
+```bash
+sudo bash deploy/vm/load/run.sh --scenario tet       # mở đặt hotel dịp Tết: 1.000 chủ nuôi, 3 đêm, 51 phòng-đêm
+sudo bash deploy/vm/load/run.sh --scenario vaccine   # ngày tiêm dại miễn phí: 1.000 chủ nuôi, 38 chỗ (Clinic)
+```
+
+Mỗi kịch bản chạy trên `pet-load` với DB mới, sau đó kiểm bằng SQL:
+- không vượt sức chứa;
+- bán hết đúng số chỗ;
+- bộ đếm của trigger khớp số bản ghi;
+- không thú cưng nào bị đặt trùng (kể cả bấm đúp và tải lại);
+- 0 lỗi 5xx;
+- chỗ nhả ra được bán lại đúng số lượng.
+
+Kết quả nằm ở `tet-verdict.txt` và `vaccine-verdict.txt`. Bối cảnh, bằng chứng và lý do ghi ở [ADR-P16](../../phase2-plan/architecture-work/adr-p16-vm-deployment-and-scale-out.md) và các kịch bản QS-27..32 trong [08-quality-scenarios](../../docs/phase2-architecture/08-quality-scenarios.md).
+
+## 9. Grafana
+
+Prometheus và Grafana chạy cùng stack, không mở ra ngoài. Xem từ máy mình qua SSH tunnel:
+
+```bash
+ssh -i <khóa> -L 3000:127.0.0.1:3000 ubuntu@<IP>     # rồi mở http://localhost:3000 (pet-load: cổng 3001)
+```
+
+Dashboard "Pet Healthcare: tải và tranh chấp" gồm req/s, p95, 5xx, 409 (hết chỗ), CPU và event loop từng instance, outbox/queue/DLQ, số instance. Khách xem không cần đăng nhập; mật khẩu admin là `GRAFANA_ADMIN_PASSWORD` trong file env trên VM.
+
+## 10. Backup và diễn tập khôi phục
+
+```bash
+sudo bash deploy/vm/backup.sh --install-cron   # mỗi giờ, giữ 48 bản trong /var/backups/pet-healthcare
+sudo bash deploy/vm/restore-drill.sh           # khôi phục bản mới nhất vào container tạm, so số dòng, đo thời gian
+```
+
+Bản backup nằm cùng đĩa với dữ liệu. Nó bảo vệ khi xóa nhầm hay hỏng dữ liệu, nhưng không bảo vệ khi mất đĩa VM; muốn vậy phải chép bản backup ra ngoài.
+
+## 11. HTTPS
+
+```bash
+sudo bash deploy/vm/install.sh --public-url https://<a-b-c-d>.sslip.io   # cần mở cổng 80, 443 và cổng ảnh
+```
+
+Nginx tự kết thúc TLS bằng chứng chỉ Let's Encrypt (cấp qua cổng 80, không gửi e-mail). Cổng 80 chỉ còn chuyển hướng sang HTTPS. Muốn quay lại HTTP thì chạy lại install với `--public-url http://<IP>`. Chạy lại install khi chứng chỉ còn dưới 30 ngày là gia hạn luôn.

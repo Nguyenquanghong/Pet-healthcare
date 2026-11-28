@@ -1,0 +1,64 @@
+# ADR-P16: Triển khai demo trên một VM, mở rộng bằng nhiều instance sau nginx, kèm TLS, giám sát và backup
+
+Ngày 28/11/2026. Trạng thái: **ACCEPTED** ngày 28/11/2026 cho scale-out, giám sát và backup (đã chạy trên VM). Riêng TLS: code sẵn, chờ mở cổng 443 rồi mới bật.
+
+## Bối cảnh
+
+Hai bài toán thật làm lưu lượng dồn vào một tài nguyên ít ỏi (nguồn trong khảo sát nội bộ, không có trong repo):
+
+- **Mở đặt hotel thú cưng dịp Tết.** Một chủ cơ sở ở TP.HCM cho biết lượt đặt tăng 90–95% so với ngày thường và phải từ chối khách (2026). Một chuỗi ở Hà Nội đã kín 70% phòng từ rằm tháng Chạp.
+- **Tiêm phòng dại bắt buộc.** TP.HCM tiêm miễn phí từ 20/12/2025, Nghị định 204/2026 phạt người không tiêm, Hà Nội yêu cầu khai báo. Một xã đã tiêm 1.279 liều trong một ngày.
+
+Hệ thống chạy trên VM FPT 8 vCPU / 16 GB bằng Docker Compose strict mode, theo [06-deployment](../../docs/phase2-architecture/06-deployment.md). Lượt đo đầu tiên trên chính bản deploy cho thấy ba vấn đề:
+
+1. Nginx mở một kết nối TCP mới tới Core cho mỗi request, nên **hết cổng tạm** ở khoảng 470 kết nối/s: 33% request nhận 502 ở 800 user.
+2. Sau khi sửa lỗi đó, thông lượng **bão hòa ở khoảng 620 req/s**: một event loop Node của Core chạy khoảng 2 core, trong khi cả máy chỉ dùng 66% CPU.
+3. Trên HTTP, trang không phải secure context: `crypto.randomUUID` không tồn tại, nên mọi thao tác đặt lịch hỏng (đã sửa ở `0eb5ba2`). Mật khẩu và token cũng đi dạng rõ.
+
+## Quyết định
+
+1. **Giữ một host Compose, mở rộng theo chiều ngang bằng replica.**
+   - Core: `CORE_API_REPLICAS` (mặc định 2), nằm sau upstream `core_api` của nginx, có keepalive và `resolve` qua DNS của Docker.
+   - Clinic: `CLINIC_API_REPLICAS` (mặc định 2), nằm sau `clinic-gateway`, một nginx nội bộ chia lời gọi Core → Clinic.
+   - Các instance không chia trạng thái trong bộ nhớ: slot, dedup, idempotency và outbox nằm trong DB; giới hạn ghi và đăng nhập nằm ở Redis.
+2. **Gateway tự kết thúc TLS** (`deploy/vm/frontend-tls.conf.template`) bằng chứng chỉ Let's Encrypt. Cổng 80 chỉ còn phục vụ ACME và chuyển hướng; cổng ảnh 8333 cũng dùng TLS. Không đặt proxy TLS phía trước, để nginx vẫn thấy IP thật của client cho giới hạn theo client.
+3. **Giám sát:** Prometheus thu `/metrics` sẵn có của mọi replica; Grafana có dashboard "tải và tranh chấp", chỉ bind loopback và xem qua SSH tunnel.
+4. **Backup mỗi giờ** (3 DB và bucket ảnh) kèm **diễn tập khôi phục** vào container tạm.
+5. **Đo bằng bài toán thật, không chỉ bằng req/s:** `deploy/vm/load/run.sh --scenario tet|vaccine` kiểm các bất biến bằng SQL sau đợt dồn.
+
+Các rule kiến trúc vẫn giữ nguyên:
+- Gateway `/api` chỉ proxy tới Core (`gateway-routes-single-source`, nay có 11 nơi định tuyến).
+- Route tới bucket ảnh và `clinic-gateway` nằm ngoài các server `/api`, mỗi chỗ có lý do được ghi lại.
+
+## Bằng chứng (VM 8 vCPU, `pet-load`, DB mới mỗi lượt)
+
+| Cấu hình | 800 user: req/s · p95 | Trần thông lượng | Lỗi |
+|---|---|---|---|
+| 1 Core, không keepalive | 648 · 620 ms | — | 33% 502 |
+| 1 Core | 627 · 436 ms | ~620 req/s | 0 |
+| 2 Core | 763 · 142 ms | ~780 req/s | 0 (đến 2.000 user) |
+| 2 Core + 2 Clinic | 768 · 105 ms | — | 0 |
+
+- **Tết** (QS-27): 1.000 chủ nuôi giành 51 phòng-đêm → đúng 51, p95 10 ms, 7/7 bất biến.
+- **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 7/7 bất biến.
+- **Backup** (QS-30): khôi phục 3 DB trong 12 s, số dòng khớp.
+
+## Phương án đã cân nhắc
+
+- **Serverless (kiểu Lambda):** không chọn.
+  - FPT Cloud không có dịch vụ chạy hàm theo sự kiện.
+  - Phần lõi dựa vào tiến trình chạy liên tục (outbox relay, worker nghe RabbitMQ, saga hóa đơn) và pool kết nối PostgreSQL. Chuyển sang serverless là viết lại messaging và chịu cold start khoảng 1–2 s.
+  - Hợp cho các phần chạy theo sự kiện (xử lý ảnh, job hủy giữ chỗ quá hạn), nên để làm hướng phát triển.
+- **Cache-aside:** không chọn. Số đo cho thấy DB còn dư (dưới 0,6 core) và nút cổ chai là event loop. Cache quyền dùng chung lại mâu thuẫn với việc kiểm quyền mới mỗi request (thu hồi phiên có hiệu lực ngay).
+- **Compose trên nhiều host:** không chọn. Phải tự nối mạng giữa các máy và tự phân phối bí mật, mà chưa có test cho các lỗi mới phát sinh.
+- **Kubernetes (FPT Managed Kubernetes hoặc k3s):** để sau. Chuyển các replica sang Deployment, Service và HPA thì kiến trúc giữ nguyên. Quyết định làm hay không trước ngày 2/12/2026; nếu không kịp thì đưa vào hướng phát triển.
+- **Bật lại CQRS:** không, xem [ADR-P12](adr-p12-deferred-list-authorization.md).
+
+## Hệ quả và giới hạn
+
+- Vẫn **một VM và một PostgreSQL cho mỗi DB**: không có HA, máy chết thì dừng.
+- Backup nằm cùng đĩa với dữ liệu, chưa chép ra ngoài VM.
+- Mỗi lượt đo chỉ có **một máy tạo tải, một IP**. Giới hạn theo IP và theo mã QR được nới riêng cho `pet-load`.
+- Số đo là mô tả, không phải nghiệm thu công suất. Tải thật của một phòng khám hay một phường thấp hơn trần nhiều; giá trị chính là **tính đúng khi tranh chấp**.
+- Giới hạn đọc đếm theo từng instance: N instance cho phép tối đa N lần ngưỡng đọc (đã ghi trong 06-deployment).
+- Chứng chỉ Let's Encrypt hết hạn sau 90 ngày; gia hạn bằng cách chạy lại `install.sh` khi còn dưới 30 ngày.
