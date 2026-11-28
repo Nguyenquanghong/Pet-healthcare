@@ -18,7 +18,7 @@ Hệ thống gồm ba service nghiệp vụ độc lập: **Core**, **Clinic & S
 | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | [RECEIVER-START.md](RECEIVER-START.md)                                                     | **Điểm bắt đầu khi nhận code**: chuẩn bị môi trường, lệnh dựng stack thử và chạy bộ test xác minh theo từng vai trò |
 | [HANDOFF.md](HANDOFF.md)                                                                   | Checklist bàn giao mốc H, gói bàn giao tối thiểu và quy tắc làm việc nhóm sau khi tách service                      |
-| [POST-H-TASKS.md](POST-H-TASKS.md)                                                         | Bảng phân công công việc đầu tiên sau mốc H cho từng thành viên (Clinic, Notification/UI, Core)                     |
+| [POST-H-TASKS.md](POST-H-TASKS.md)                                                         | Bảng việc duy nhất của nhóm sau mốc H: vai trò, người nhận, hạn, trạng thái, bằng chứng                             |
 | [01-architecture.md](01-architecture.md)                                                   | Ranh giới 3 service, quyền sở hữu dữ liệu, sơ đồ kiến trúc, ADR và cấu trúc monorepo                                |
 | [02-contracts-and-consistency.md](02-contracts-and-consistency.md)                         | Hợp đồng API công khai/nội bộ, event schema, outbox/inbox, giao thức hóa đơn (prepare/commit/release) và phân quyền |
 | [03-delivery-plan.md](03-delivery-plan.md)                                                 | Lộ trình triển khai P0–P7, mốc bàn giao H và kế hoạch kiểm chứng P8 cùng nhóm                                       |
