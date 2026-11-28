@@ -78,7 +78,7 @@ Mục này thêm vào, không đổi quyết định ở mục 3. đã chốt ng
   - từ K4 ([ADR-P08c](adr-p08c-core-legacy.md)), khi có `CLINIC_SERVICE_URL`, Core không mount router lâm sàng và không nạp nguồn đọc bảng lâm sàng (`servesClinical`, `backend/src/composition/config.ts`);
   - rule `legacy-isolated` cấm code ngoài `legacy/` đọc các bảng đó;
   - ở Core, chỉ còn `serviceProxy` trả lời prefix lâm sàng; cách viết hoa khác (`/api/Appointments`) nhận 404 từ proxy. Bỏ proxy thì các prefix này nhận 404 chung của Core, không có split-brain;
-  - ranh giới ở compose vẫn **chưa có lớp DB**: user của Core có toàn quyền trên DB còn chứa bảng lâm sàng, vì grant P7 chưa áp ở compose.
+  - ranh giới ở compose vẫn **chưa có lớp DB**: user của Core có toàn quyền trên DB còn chứa bảng lâm sàng, vì grant P7 chưa áp ở compose. (Cập nhật 28/11/2026: đã áp cho Core ở compose strict. Core runtime chạy bằng role `core_app`, bị từ chối 42501 trên bảng lâm sàng cũ, kiểm trong `npm run test:docker:phase2`.)
 - **Mẫu `deploy/phase2/nginx.split.conf.example` có khoảng trống bảo mật:**
   - mẫu đưa `/api/notifications` thẳng tới Notification;
   - Notification chỉ kiểm chữ ký và thu hồi do đổi mật khẩu (`services/notification/src/app.ts`, `sessions.ts`); tài khoản còn tồn tại và còn đúng role chỉ Core kiểm (`backend/src/middleware/currentAccount.ts`);

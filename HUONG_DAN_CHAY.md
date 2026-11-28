@@ -22,6 +22,8 @@ docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.ph
 docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.phase2.yml ps -a
 ```
 
+Lệnh `prepare-phase2.mjs` cũng sinh `CORE_RUNTIME_DB_PASSWORD` cho role `core_app` mà Core dùng ở chế độ này (job `core-db-roles` tạo role sau `migrate`). Env tạo trước 28/11/2026 thì chạy lại lệnh này một lần trước `up`; thiếu khóa thì Compose báo lỗi và không chạm DB.
+
 ---
 
 ## 1. Cần cài gì trước?

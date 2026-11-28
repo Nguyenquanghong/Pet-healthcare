@@ -37,8 +37,8 @@ flowchart LR
   api & co & cb --> pg
 ```
 
-- **Thứ tự khởi động:** `clinic-migrate` hoàn tất → `clinic-api` healthy → `api` healthy → `clinic-worker`, `core-billing`. Healthcheck gọi `/health/ready`; readiness chỉ phụ thuộc DB của chính service ([10](10-observability.md)).
-- **Credential:** mỗi kênh có biến riêng, sinh bằng `tools/docker/prepare-phase2.mjs`.
+- **Thứ tự khởi động:** `migrate` hoàn tất → `core-db-roles` hoàn tất (chặn dữ liệu lâm sàng cũ, tạo role `core_app` và cấp quyền P7) và `clinic-migrate` hoàn tất → `clinic-api` healthy → `api` healthy → `clinic-worker`, `core-billing`. Healthcheck gọi `/health/ready`; readiness chỉ phụ thuộc DB của chính service ([10](10-observability.md)).
+- **Credential:** mỗi kênh có biến riêng, sinh bằng `tools/docker/prepare-phase2.mjs`. Core runtime (`api`, `core-outbox`, `core-billing`) nối DB bằng role `core_app` (`CORE_RUNTIME_DB_PASSWORD`), chỉ `migrate` và `core-db-roles` dùng owner; kiểm bằng `npm run test:docker:phase2`.
   - JWT RS256: Core giữ `JWT_PRIVATE_KEY`; service khác chỉ có `JWT_PUBLIC_KEY`, `JWT_ISSUER`, `JWT_AUDIENCE`, `JWT_KEY_ID`.
   - Token nội bộ theo phạm vi: `CORE_DIRECTORY_TOKEN`, `CORE_BILLING_EVIDENCE_TOKEN`, `CLINIC_BILLING_TOKEN`. `CLINIC_BOOTSTRAP_TOKEN` đã gỡ khỏi compose và môi trường test ở `d505faa`; riêng harness `stack.mjs` cố ý giữ vì cấu hình H0 của benchmark cần nó.
   - Khác: `RATE_LIMIT_KEY_SECRET`, `OBSERVABILITY_TOKEN`, `BROKER_PASSWORD`, `BLOB_ACCESS_KEY` và `BLOB_SECRET_KEY` (khóa S3 của Clinic, cũng do `prepare-phase2.mjs` sinh; cấu hình dở dang một nửa bị từ chối với `PARTIAL_BLOB_CONFIGURATION`).
