@@ -16,8 +16,15 @@ services:
       blob:
         condition: service_healthy
 
+  # Core is the single entrance of every /api request and was the load test's bottleneck at one instance
+  # (about 620 req/s, one Node event loop near 2 cores while the VM used 66% CPU). Instances are stateless towards
+  # each other (own SERVICE_INSTANCE_ID, write/auth limits in Redis, idempotency in the database; read limits count per
+  # instance, so N instances allow N times the read threshold, see docs/phase2-architecture/06-deployment.md), as the bridge study's H2 and
+  # tools/phase2/resilience.test.mjs run them. nginx balances them (frontend.conf.template, upstream core_api).
   api:
     ports: !reset []
+    deploy:
+      replicas: ${CORE_API_REPLICAS:-2}
     environment:
       CORS_ORIGIN: ${CORS_ORIGIN:?Run deploy/vm/install.sh --public-url ...}
 

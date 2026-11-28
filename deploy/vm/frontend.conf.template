@@ -3,8 +3,12 @@
 # One pool of kept-alive connections to Core. Without it every request opened a new TCP connection, and at about
 # 470 new connections a second the container ran out of ephemeral ports (TIME_WAIT, 60 s): nginx answered 502
 # 'connect() failed (99: Address not available)' (load test on the VM, 800 users, 28/11/2026).
+# The VM runs CORE_API_REPLICAS Core instances (docker-compose.vm.yml). `resolve` re-reads Docker's DNS (127.0.0.11),
+# so a replica that restarts with a new address, or a changed replica count after `up`, is followed without a reload.
 upstream core_api {
-    server api:${API_PORT};
+    zone core_api 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server api:${API_PORT} resolve;
     keepalive 32;
     # Below Core's keepAliveTimeout (5 s), so nginx never reuses a connection Core is closing.
     keepalive_timeout 4s;
