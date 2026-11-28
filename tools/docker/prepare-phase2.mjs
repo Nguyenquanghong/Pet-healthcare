@@ -18,9 +18,11 @@ export function preparePhase2(path) {
     throw new Error('DISTINCT_PHASE2_CREDENTIALS_REQUIRED');
   }
   // Validate the new group before the compatibility helper can append anything.
+  assertCoreRuntime(env);
   const changed = prepareNotifications(path);
   const blob = prepareBlob(path);
-  if (present.length) return changed || blob;
+  const core = prepareCoreRuntime(path);
+  if (present.length) return changed || blob || core;
   appendFileSync(path, '\n# Strict three-service local configuration; keep private.\n' +
     phase2Keys.map(name => `${name}='${randomBytes(32).toString('hex')}'`).join('\n') + '\n');
   return true;
@@ -35,6 +37,22 @@ export function prepareBlob(path) {
 # Medical image bucket (AQ-09); keep private.
 BLOB_ACCESS_KEY='clinic${randomBytes(8).toString('hex')}'
 BLOB_SECRET_KEY='${randomBytes(32).toString('hex')}'
+`);
+  return true;
+}
+// Least-privilege Core runtime role (core_app): own group so existing configurations gain it on rerun. The value is
+// embedded in a URL and a PGOPTIONS word, so it must be URL-safe; an existing one is never rotated or rewritten.
+export const coreRuntimeKey = 'CORE_RUNTIME_DB_PASSWORD';
+function assertCoreRuntime(env) {
+  if (!Object.hasOwn(env, coreRuntimeKey)) return false;
+  if (!/^[A-Za-z0-9_-]{32,}$/.test(env[coreRuntimeKey])) throw new Error('PARTIAL_OR_INVALID_CORE_RUNTIME_CONFIGURATION: ' + coreRuntimeKey + ' must be 32+ URL-safe characters (A-Z a-z 0-9 _ -); nothing was changed.');
+  return true;
+}
+export function prepareCoreRuntime(path) {
+  if (assertCoreRuntime(parseEnv(readFileSync(path, 'utf8')))) return false;
+  appendFileSync(path, `
+# Least-privilege Core runtime database role (core_app); keep private.
+${coreRuntimeKey}='${randomBytes(32).toString('hex')}'
 `);
   return true;
 }

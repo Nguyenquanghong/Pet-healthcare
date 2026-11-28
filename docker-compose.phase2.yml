@@ -1,11 +1,15 @@
 # Explicit strict local mode. Use WITH docker-compose.yml, on fresh storage.
 # Historical data requires the P7 cutover runbook, never an empty-service switch.
+# Core's runtime processes (api, core-outbox, core-billing) connect as the least-privilege role core_app, created by
+# core-db-roles from deploy/phase2/db-roles/core.sql. Only migrate and that job keep the owner credentials.
+x-core-runtime-database-url: &core-runtime-database-url postgresql://core_app:${CORE_RUNTIME_DB_PASSWORD:?Run node tools/docker/prepare-phase2.mjs .env.docker}@postgres:5432/nipopeto?schema=public
 services:
   postgres:
     ports: !override
       - "127.0.0.1:${CORE_DB_PORT:-5432}:5432"
   api:
     environment:
+      DATABASE_URL: *core-runtime-database-url
       PHASE2_RUNTIME_REQUIRED: "1"
       REDIS_URL: redis://redis:6379
       RATE_LIMIT_NAMESPACE: nipopeto.local.v1
@@ -18,6 +22,8 @@ services:
       CORE_BILLING_EVIDENCE_TOKEN: ${CORE_BILLING_EVIDENCE_TOKEN:?Prepare phase2 configuration}
       CLINIC_BILLING_TOKEN: ${CLINIC_BILLING_TOKEN:?Prepare phase2 configuration}
     depends_on:
+      core-db-roles:
+        condition: service_completed_successfully
       clinic-api:
         condition: service_healthy
       redis:
@@ -43,7 +49,25 @@ services:
       PHASE2_RUNTIME_REQUIRED: "1"
   core-outbox:
     environment:
+      DATABASE_URL: *core-runtime-database-url
       PHASE2_RUNTIME_REQUIRED: "1"
+
+  # One-shot, as the database owner, after migrate: refuses legacy Core data, then (re)creates core_app and applies
+  # the P7 runtime grants. api waits for it, so Core never starts with the owner's full rights or stale grants.
+  core-db-roles:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a private env file}
+      PGOPTIONS: "-c app.pw=${CORE_RUNTIME_DB_PASSWORD:?Run node tools/docker/prepare-phase2.mjs .env.docker}"
+    volumes:
+      - ./deploy/phase2/db-roles/core.sql:/roles/core.sql:ro
+    command: ["psql", "-X", "-h", "postgres", "-U", "nipopeto", "-d", "nipopeto", "-v", "ON_ERROR_STOP=1", "-1", "-f", "/roles/core.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
 
   clinic-postgres:
     image: postgres:16-alpine
@@ -143,7 +167,7 @@ services:
       dockerfile: Dockerfile.backend
       target: runtime
     environment:
-      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in a private env file}
+      DATABASE_URL: *core-runtime-database-url
       PHASE2_RUNTIME_REQUIRED: "1"
       JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:?Prepare phase2 configuration}
       JWT_PUBLIC_KEY: ${JWT_PUBLIC_KEY:?Prepare phase2 configuration}

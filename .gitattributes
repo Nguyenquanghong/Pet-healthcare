@@ -1,1 +1,2 @@
 *.sh text eol=lf
+deploy/phase2/db-roles/*.sql text eol=lf

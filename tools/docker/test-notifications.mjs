@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID, randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { resolve } from 'node:path';
 import { createServer } from 'node:net';
 import { prepareNotifications } from './prepare-notifications.mjs';
@@ -25,6 +26,9 @@ await new Promise(ok=>socket.close(ok));
 writeFileSync(envFile, `POSTGRES_PASSWORD=${password}\nDATABASE_URL=postgresql://nipopeto:${password}@postgres:5432/nipopeto?schema=public\nPORT=${port}\nPET_NET_PREFIX=${freeNetworkPrefix()}\n`,{flag:'wx',mode:0o600});
 prepareNotifications(envFile);
 if(strict)preparePhase2(envFile);
+// The least-privilege Core role's password comes from the temp env prepared above, never from .env.docker.
+const corePassword = strict ? parseEnv(readFileSync(envFile,'utf8')).CORE_RUNTIME_DB_PASSWORD : undefined;
+assert.ok(!strict || /^[a-f0-9]{64}$/.test(corePassword));
 // JSON is YAML-compatible. !reset is needed to remove root's published PG port;
 // use YAML for this single override so no test SQL endpoint is publicly exposed.
 writeFileSync(override, `services:\n  postgres:\n    ports: !reset []\n`, {flag:'wx'});
@@ -57,6 +61,14 @@ async function owned(service) {
 const dbUser=service=>service==='postgres'?'nipopeto':service.split('-')[0];
 const dbName=service=>service==='postgres'?'nipopeto':'nipopeto_'+dbUser(service);
 const sql=(service,query)=>exec(service,['psql','-U',dbUser(service),'-d',dbName(service),'-v','ON_ERROR_STOP=1','-Atc',query]);
+// Core's own role (core_app) over TCP with its password, from inside the Postgres container (the unix socket is trust).
+const asCore=query=>exec('postgres',['env','PGPASSWORD='+corePassword,'psql','-X','-h','postgres','-U','core_app','-d','nipopeto','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose','-Atc',query]);
+async function denied(query) {
+  try{await asCore(query);}catch(error){assert.match(error.dockerOutput??'',/ERROR:\s+42501:/,query);return;}
+  throw new Error('Expected permission denied (42501) for core_app: '+query);
+}
+// One-shot owner job; a fresh container each call, same project, no dependencies restarted.
+const rolesJob=()=>compose('run','-T','--rm','--no-deps','core-db-roles');
 async function until(fn,label) {
   const end=Date.now()+30000;
   while(Date.now()<end){const value=await fn();if(value)return value;await new Promise(ok=>setTimeout(ok,200));}
@@ -94,6 +106,23 @@ try {
     }
     for(const name of ['clinic-api','clinic-postgres','redis'])assert.equal(config.services[name].ports,undefined);
     passed('Strict runtime, separate Clinic DB and no signing key on Clinic');
+    for(const name of ['api','core-outbox','core-billing']){
+      const url=new URL(config.services[name].environment.DATABASE_URL);
+      assert.deepEqual([url.username,url.hostname,url.pathname,url.searchParams.get('schema')],['core_app','postgres','/nipopeto','public'],name);
+      assert.equal(url.password,corePassword,name);assert.notEqual(url.password,password,name);
+    }
+    const migrateUrl=new URL(config.services.migrate.environment.DATABASE_URL);
+    assert.deepEqual([migrateUrl.username,migrateUrl.password],['nipopeto',password]);
+    const job=config.services['core-db-roles'];
+    assert.equal(job.restart,'no');assert.equal(job.depends_on.migrate.condition,'service_completed_successfully');
+    assert.equal(config.services.api.depends_on['core-db-roles'].condition,'service_completed_successfully');
+    assert.equal(job.environment.PGOPTIONS,'-c app.pw='+corePassword);
+    passed('Core api/outbox/billing use core_app; migrate and the one-shot role job keep the owner');
+  }else{
+    // Monolith mode (docker-compose.yml alone) is unchanged: owner URL, no role job.
+    assert.equal(new URL(config.services.api.environment.DATABASE_URL).username,'nipopeto');
+    assert.equal(config.services['core-db-roles'],undefined);
+    passed('Monolith Compose still connects Core as the owner and has no role job');
   }
   console.log('Building shared Docker layers; project '+project);
   appendFileSync(log,await compose('build','api','migrate','notification-api','notification-migrate','notification-worker','core-outbox',...(strict?['clinic-api','clinic-migrate','clinic-worker','core-billing']:[])));
@@ -107,6 +136,30 @@ try {
     assert.equal((await sql(service,'SELECT marker FROM a01_test_marker')).trim(),project);
   }
   passed('Root Compose migrations and containers start on fresh marked volumes');
+  if(strict){
+    assert.equal((await sql('postgres',"SELECT rolsuper,rolcreatedb,rolcreaterole,rolinherit,rolreplication,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname='core_app'")).trim(),'f|f|f|f|f|f|t');
+    // Every client session of the Core runtime processes is core_app, never the owner.
+    const sessions=await until(async()=>{const rows=(await sql('postgres',"SELECT DISTINCT usename FROM pg_stat_activity WHERE datname='nipopeto' AND backend_type='client backend' AND pid<>pg_backend_pid()")).trim().split('\n');return rows.includes('core_app')?rows:false;},'Core runtime sessions');
+    assert.deepEqual(sessions,['core_app']);
+    assert.equal((await asCore('SELECT current_user')).trim(),'core_app');
+    for(const table of ['appointments','medical_records','medical_images','notifications']){
+      await denied(`SELECT 1 FROM ${table} LIMIT 1`);
+      await denied(`INSERT INTO ${table} DEFAULT VALUES`);
+    }
+    await denied('CREATE TABLE core_app_probe (id int)');
+    await denied('DROP TABLE users');
+    assert.match((await asCore('SELECT count(*) FROM users')).trim(),/^\d+$/);
+    assert.match((await asCore('SELECT count(*) FROM booking_status_events')).trim(),/^\d+$/);
+    // Running the job again (as every later `up` does) must succeed and leave the same ACL, password included.
+    await rolesJob();await rolesJob();
+    assert.equal((await sql('postgres',"SELECT rolsuper,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname='core_app'")).trim(),'f|f|f');
+    assert.equal((await asCore('SELECT current_user')).trim(),'core_app');
+    await denied('SELECT 1 FROM appointments LIMIT 1');
+    // Every job run resets the ACL to exactly the P7 grants (REVOKE ALL first), which also drops grants on test-only
+    // tables. Core runs as core_app, so let it read this marker table (a guard, not application data) only now.
+    await sql('postgres','GRANT SELECT ON a01_test_marker TO core_app');
+    passed('core_app is not superuser/createdb/createrole, is denied the legacy clinical tables and DDL, and the role job is idempotent');
+  }
   // Only after the marker and container/volume guards may a fixture be written.
   const admin=randomUUID(), userPassword=randomBytes(24).toString('hex');
   await exec('api',['node','--input-type=module','-'],`
@@ -182,14 +235,21 @@ try {
   if(strict){
     await sql('postgres',`INSERT INTO booking_status_events (id,kind,booking_id,revision,action,from_status,to_status,actor_id,actor_name,actor_role,created_at) VALUES ('${randomUUID()}','appointment','${appointment.id}',1,'transition','pending','confirmed','${admin}','Fixture','admin',now())`);
     let blocked=false;
+    // core_app can still read booking_status_events, so the entry point itself still refuses on this row...
     try{await exec('api',['node','tools/docker/core-local-start.mjs']);}catch(error){assert.match(error.dockerOutput??'',/LOCAL_CLINIC_MIGRATION_REQUIRED/);blocked=true;}
+    assert.equal(blocked,true);
+    // ...and the owner-run role job (the real guard, it can read every legacy table) refuses before any grant.
+    blocked=false;
+    try{await rolesJob();}catch(error){assert.match(error.dockerOutput??'',/LOCAL_CLINIC_MIGRATION_REQUIRED/);assert.doesNotMatch(error.dockerOutput??'',/LOCAL_NOTIFICATION_MIGRATION_REQUIRED/);blocked=true;}
     assert.equal(blocked,true);
     passed('Legacy clinical history alone blocks silent local cutover');
   }
   // A legacy row must block a subsequent cutover; only this disposable DB is mutated.
   await sql('postgres',`INSERT INTO notifications (id,recipient_owner_id,recipient_role,type,title,message,status,created_at,sent_at) VALUES ('${randomUUID()}','${owner.user.id}','owner','general','Fixture','Fixture','sent',now(),now())`);
   let blocked=false;
-  try { await exec('api',['node','tools/docker/core-local-start.mjs']); }
+  // Strict: core_app cannot read the legacy inbox, so the owner-run role job refuses (starting the entry point here
+  // would only start a second server). Monolith: Core is the owner and its own preflight refuses.
+  try { await (strict?rolesJob():exec('api',['node','tools/docker/core-local-start.mjs'])); }
   catch (error) { assert.match(error.dockerOutput??'',/LOCAL_NOTIFICATION_MIGRATION_REQUIRED/); blocked=true; }
   assert.equal(blocked,true);
   passed('Existing legacy inbox prevents silent cutover');
