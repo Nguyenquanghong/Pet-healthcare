@@ -67,7 +67,7 @@ await Promise.all(owners.map(async o => {
     // Whichever of the two got the room counts as the owner's answer.
     o.first = a.status === 201 ? a : b.status === 201 ? b : a;
     const ida = a.json?.booking?.id, idb = b.json?.booking?.id;
-    // Two successes (201, or 200 for a replay) must be the same booking (a replay), with an id: never two rooms for one click.
+    // Two successes (a replay answers 201 too) must be the same booking (a replay), with an id: never two rooms for one click.
     doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: [200, 201].includes(a.status) && [200, 201].includes(b.status) ? !!ida && ida === idb : true });
   } else {
     o.first = await book(o, 'wave1', key);

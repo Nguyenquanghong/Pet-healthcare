@@ -39,8 +39,8 @@ Các rule kiến trúc vẫn giữ nguyên:
 | 2 Core | 763 · 142 ms | ~780 req/s | 0 (đến 2.000 user) |
 | 2 Core + 2 Clinic | 768 · 105 ms | — | 0 |
 
-- **Tết** (QS-27): 1.000 chủ nuôi giành 51 phòng-đêm → đúng 51, p95 10 ms, 7/7 bất biến.
-- **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 7/7 bất biến.
+- **Tết** (QS-27): 1.000 chủ nuôi giành 51 phòng-đêm → đúng 51, p95 10 ms, 9/9 kiểm (sau vòng rà soát; 3 kiểm do DB bảo đảm).
+- **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 8/8 kiểm (2 kiểm do DB bảo đảm).
 - **Backup** (QS-30): khôi phục 3 DB trong 12 s, số dòng khớp.
 
 ## Rà soát độc lập sau khi triển khai (28/11)

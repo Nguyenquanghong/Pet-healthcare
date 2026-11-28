@@ -19,6 +19,7 @@ KEEP=${KEEP:-48}
 
 if [ "${1:-}" = --install-cron ]; then
   # The same project and env file as this run, the path quoted, a full PATH (cron's lacks /snap/bin).
+  cron_safe "$PWD" "$PROJECT" "$ENV_FILE" "$BACKUP_DIR" "$KEEP"
   { echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
     printf "17 * * * * root cd '%s' && PROJECT='%s' ENV_FILE='%s' BACKUP_DIR='%s' KEEP='%s' bash deploy/vm/backup.sh >> /var/log/pet-backup.log 2>&1\n" \
       "$PWD" "$PROJECT" "$ENV_FILE" "$BACKUP_DIR" "$KEEP"; } > /etc/cron.d/pet-healthcare-backup

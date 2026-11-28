@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --public-url) PUBLIC_URL=${2:-}; shift 2 ;;
     --image-port) IMAGE_PORT=${2:-}; shift 2 ;;
-    --size) SIZE=${2:-}; shift 2 ;;
+    --size) SIZE=${2:-}; [[ "$SIZE" =~ ^(small|peak)$ ]] || fail "--size must be small or peak"; shift 2 ;;
     --skip-docker-install) INSTALL_DOCKER=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; fail "unknown argument: $1" ;;
@@ -167,6 +167,7 @@ if [ -n "$TLS" ]; then
   sleep 2
   # The same project and env file as this run (they may differ from the defaults), the path quoted, a full PATH
   # (cron's own lacks /snap/bin, where Docker may live).
+  cron_safe "$PWD" "$PROJECT" "$ENV_FILE"
   { echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
     printf "43 3 * * * root cd '%s' && PROJECT='%s' ENV_FILE='%s' bash deploy/vm/tls-renew.sh >> /var/log/pet-tls.log 2>&1\n" \
       "$PWD" "$PROJECT" "$ENV_FILE"; } > /etc/cron.d/pet-healthcare-tls

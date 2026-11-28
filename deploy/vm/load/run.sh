@@ -49,6 +49,12 @@ GEN_PROCS=${LOAD_GEN_PROCS:-$GEN_PROCS}   # override, e.g. to try the multi-proc
 if [ -n "$SERVER_CPUS_ARG" ]; then
   [[ "$SERVER_CPUS_ARG" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || fail "--server-cpus like 1-4"
   SERVER_CPUS=$SERVER_CPUS_ARG
+  # Refuse before anything is stopped: a stack CPU shared with the generator, or one this VM does not have.
+  expand_cpus() { local part a b; for part in ${1//,/ }; do a=${part%-*}; b=${part#*-}; seq "$a" "$b"; done; }
+  for c in $(expand_cpus "$SERVER_CPUS"); do
+    [ "$c" -lt "$NCPU" ] || fail "--server-cpus $SERVER_CPUS: CPU $c does not exist (this VM has 0-$((NCPU - 1)))"
+    expand_cpus "$GEN_CPUS" | grep -qx "$c" && fail "--server-cpus $SERVER_CPUS overlaps the generator's CPUs ($GEN_CPUS)"
+  done
 fi
 [[ "$SIZE" =~ ^(small|peak)$ ]] || fail "--size small|peak"
 BASE=http://127.0.0.1:8080
@@ -163,7 +169,7 @@ if [ "$SCENARIO" = vaccine ]; then
   {
     verdict "no slot above capacity (the database enforces it)" "$OVER" 0
     verdict "trigger count equals active appointments (the database enforces it)" "$DRIFT" 0
-    verdict "no pet booked twice that day (the database enforces it)" "$DUP" 0
+    verdict "no pet booked twice that day (the database enforces it for the same slot only)" "$DUP" 0
     verdict "every slot of the day filled (19 slots x 2 = 38)" "$NOT_FULL/$ROWS/$TOTAL" "0/19/38"
     python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; db=int(sys.argv[2])
 v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)

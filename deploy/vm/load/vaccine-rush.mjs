@@ -59,7 +59,7 @@ await Promise.all(owners.map(async o => {
     const [a, b] = await Promise.all([book(o, 'wave1', key), book(o, 'wave1-double', key)]);
     o.first = a.status === 201 ? a : b.status === 201 ? b : a;
     const ida = a.json?.appointment?.id, idb = b.json?.appointment?.id;
-    // Two successes (201, or 200 for a replay) must be the same appointment (a replay), with an id: never two places for one click.
+    // Two successes (a replay answers 201 too) must be the same appointment (a replay), with an id: never two places for one click.
     doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: [200, 201].includes(a.status) && [200, 201].includes(b.status) ? !!ida && ida === idb : true });
   } else {
     o.first = await book(o, 'wave1', key);

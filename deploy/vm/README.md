@@ -142,18 +142,21 @@ Nginx tự kết thúc TLS bằng chứng chỉ Let's Encrypt (cấp qua cổng 
 
 ## 12. Co giãn theo mùa: cùng hệ thống, cùng dữ liệu, chỉ đổi máy và số instance
 
-Phần lớn thời gian trong năm, tải của một phòng khám chỉ vài request mỗi giây; cao điểm Tết hay đợt tiêm thì biết trước ngày. Không đổi kiến trúc qua lại (mỗi lần đổi là một lần chuyển dữ liệu); chỉ đổi kích thước VM và số instance. Dữ liệu nằm nguyên trên đĩa VM.
+Phần lớn thời gian trong năm, tải của một phòng khám ước tính chỉ vài request mỗi giây (ước tính của nhóm, chưa có số liệu vận hành thật); cao điểm Tết hay đợt tiêm thì biết trước ngày. Không đổi kiến trúc qua lại (mỗi lần đổi là một lần chuyển dữ liệu); chỉ đổi kích thước VM và số instance. Dữ liệu nằm nguyên trên đĩa VM.
 
 | Thời kỳ | VM | `install.sh --size` | Số đo (VM FPT, `pet-load`, 0 lỗi) |
 |---|---|---|---|
-| Ngày thường | 4 vCPU / 8 GB | `small` (1 Core + 1 Clinic) | Stack ghim vào 4 CPU: 400 user, 392 req/s, p95 50 ms, 4 CPU dùng 67%; kịch bản Tết 9/9, tiêm dại 8/8; tổng RAM các container tối đa khoảng 1,8 GB |
-| Tết, đợt tiêm đã báo trước, dịch bùng phát | 8–16 vCPU | `peak` (2 Core + 2 Clinic) | 8 vCPU: 800 user, 768 req/s, p95 105 ms; trần khoảng 780 req/s (ADR-P16) |
+| Ngày thường | 4 vCPU / 8 GB (đề xuất) | `small` (1 Core + 1 Clinic) | Stack ghim vào 4 CPU: 400 user, 392 req/s, p95 50 ms, 4 CPU dùng 67%; kịch bản Tết 9/9, tiêm dại 8/8; RAM cộng mọi container (kể cả máy tạo tải) tối đa khoảng 1,8 GB |
+| Tết, đợt tiêm đã báo trước, dịch bùng phát | 8 vCPU (đã đo); 16 vCPU chưa đo | `peak` (2 Core + 2 Clinic) | 8 vCPU: 800 user, 768 req/s, p95 105 ms. Trần khoảng 780 req/s đo với 2 Core + 1 Clinic; khi đó máy tạo tải một tiến trình chưa bão hòa (61% một core) |
 
-Số "ngày thường" đo trên VM 8 vCPU nhưng chỉ cho stack dùng 4 CPU (`run.sh --server-cpus 1-4`). RAM, đĩa và mạng vẫn là của máy lớn, nên cần đo lại khi đã resize thật.
+Giới hạn của các số này:
+- Số "ngày thường" đo trên VM 8 vCPU nhưng chỉ cho stack dùng 4 CPU (`run.sh --server-cpus 1-4`). RAM, đĩa, mạng, `dockerd` và xử lý ngắt mạng vẫn dùng máy lớn và không bị ghim.
+- Mọi lượt đo đi qua HTTP loopback, không qua TLS, trên DB mới và nhỏ, và giới hạn theo IP được nới (một máy tạo tải).
+- Chưa đo trên VM 4 vCPU / 8 GB thật, và chưa thử bước resize trên FPT. Cần làm cả hai một lần trước khi dựa vào bảng này.
 
 **Trước cao điểm** (1–2 tuần trước Tết, hoặc khi phường báo lịch tiêm):
 
-1. Trên console FPT: tắt VM, resize lên cấu hình lớn, bật lại. Đĩa và floating IP giữ nguyên; container tự lên. Gián đoạn vài phút, nên làm ban đêm.
+1. Trên console FPT: tắt VM, resize lên cấu hình lớn, bật lại. Dự kiến đĩa và floating IP giữ nguyên, container tự lên, gián đoạn vài phút, nên làm ban đêm (chưa thử thật: kiểm lần đầu khi rảnh).
 2. `sudo bash deploy/vm/install.sh --public-url https://<tên-miền> --size peak`
 3. Kiểm: `sudo bash deploy/vm/load/run.sh --scenario tet` (chạy trên `pet-load`, demo tạm dừng rồi tự bật lại), xem Grafana (mục 9).
 

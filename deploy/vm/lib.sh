@@ -45,3 +45,6 @@ tls_install_volume() {
       && mv /tls/fullchain.pem.new /tls/fullchain.pem && mv /tls/privkey.pem.new /tls/privkey.pem'
 }
 tls_volume_has_cert() { docker run --rm -v "$TLS_VOLUME:/tls:ro" alpine:3.20 test -s /tls/fullchain.pem 2>/dev/null; }
+# Values written into a root cron line: letters, digits and _ . / - only, so a quote, %, or newline cannot change the
+# command cron runs.
+cron_safe() { local v; for v in "$@"; do [[ "$v" =~ ^[A-Za-z0-9_./-]+$ ]] || fail "unsafe value for a cron line: '$v'"; done; }
