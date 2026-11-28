@@ -22,6 +22,7 @@ import { todayIso as todayVietnam } from "../../utils/date";
 import { emptyPetDraft, genderLabels, healthLabels, PetDraftFields, speciesLabels } from "./PetDraftFields";
 import { emptyOwnerDraft, OwnerDraftFields } from "./OwnerDraftFields";
 import { useRequestIntent } from '../../services/useRequestIntent';
+import { newRequestKey } from '../../services/requestKey';
 
 type Kind = "pet" | "appointment" | "hotel";
 const titles: Record<Kind, string> = { pet: "Thêm thú cưng", appointment: "Tạo lịch khám / Spa", hotel: "Tạo đặt phòng" };
@@ -172,7 +173,7 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
         const input = { petId: pet!.id, checkIn, checkOut, roomType, serviceKeys: [...serviceKeys].sort(), ownerNote: ownerNote.trim() };
         const payload = JSON.stringify(input);
         // A retry after a lost response must use the same key and payload.
-        if (hotelRequest.current?.payload !== payload) hotelRequest.current = { payload, key: crypto.randomUUID() };
+        if (hotelRequest.current?.payload !== payload) hotelRequest.current = { payload, key: newRequestKey() };
         const { booking } = await apiClient.post<{ booking: HotelBooking }>("/hotel-bookings", input, { "Idempotency-Key": hotelRequest.current.key });
         setSaved({ id: booking.id, message: `Đã tạo đặt phòng (${formatCurrency(booking.totalAmount)}) ở trạng thái Chờ xác nhận. Chốt phí và thanh toán vào cuối kỳ lưu trú.` });
         onCreated?.();

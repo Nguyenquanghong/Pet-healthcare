@@ -19,6 +19,7 @@ import {
 import { AdminLayout } from "../../components/layout/admin/AdminLayout";
 import { useAppStore } from "../../store/AppStoreProvider";
 import type { Notification } from "../../types/notification";
+import { newRequestKey } from "../../services/requestKey";
 
 const TEMPLATES = [
   {
@@ -86,7 +87,7 @@ export function AdminNotificationsPage() {
     if (sending.current || !recipientId || !title.trim() || !body.trim()) return;
     sending.current = true; setIsSending(true); setSendError(""); setSentMsg("");
     const fingerprint = JSON.stringify([recipientId, title.trim(), body.trim()]);
-    if (!sendRequest.current || sendRequest.current.fingerprint !== fingerprint) sendRequest.current = { fingerprint, key: crypto.randomUUID() };
+    if (!sendRequest.current || sendRequest.current.fingerprint !== fingerprint) sendRequest.current = { fingerprint, key: newRequestKey() };
     try {
       const refreshed = await sendCustomNotification(recipientId, title.trim(), body.trim(), sendRequest.current.key);
       sendRequest.current = null;

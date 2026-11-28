@@ -35,6 +35,7 @@ import { useApiQuery } from '../../services/useApiQuery';
 import type { ListPage } from '../../types/list';
 import type { Pet } from '../../types/pet';
 import { QueryStatus } from '../../components/ui/QueryStatus';
+import { newRequestKey } from '../../services/requestKey';
 
 export function HotelBookingPage() {
   const navigate = useNavigate();
@@ -73,7 +74,7 @@ const nights = calculateNights(checkIn, checkOut);
     if (!petId || !datesValid || sending.current) return;
     const input = { petId, checkIn, checkOut, roomType, serviceKeys, ownerNote };
     const payload = JSON.stringify({ ...input, serviceKeys: [...serviceKeys].sort() });
-    if (request.current?.payload !== payload) request.current = { payload, key: crypto.randomUUID() };
+    if (request.current?.payload !== payload) request.current = { payload, key: newRequestKey() };
     sending.current = true; setPending(true); setBookingError("");
     try {
       const result = await createHotelBooking(input, request.current.key);

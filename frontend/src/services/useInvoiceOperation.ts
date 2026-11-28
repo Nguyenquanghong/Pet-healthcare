@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {authToken,request,apiClient} from './apiClient';
 import {ApiError} from '../utils/apiError';
 import type {Invoice} from '../types/invoice';
+import { newRequestKey } from './requestKey';
 type Intent={endpoint:string;body:unknown;key:string;operationId?:string};
 type Outcome={invoice?:Invoice;status?:'pending'|'succeeded'|'failed';operationId?:string;error?:string};
 function session(){try{const token=authToken.get();if(!token)return'logged-out';const p=JSON.parse(atob(token.split('.')[1]!.replace(/-/g,'+').replace(/_/g,'/')));return[String(p.sub),String(p.role),String(p.iat)].join(':');}catch{return'logged-out';}}
@@ -31,5 +32,5 @@ export function useInvoiceOperation(name:string){
       throw new Error('Chưa xác định được kết quả hóa đơn. Kiểm tra lại trạng thái.');
     }catch(error){if(authToken.get()===token&&error instanceof ApiError&&error.httpStatus<500)save(null);throw error;}
   };
-  return{pending,submit:(endpoint:string,body:unknown)=>run(current.current??{endpoint,body,key:crypto.randomUUID()}),check:()=>current.current?run(current.current):Promise.resolve(null)};
+  return{pending,submit:(endpoint:string,body:unknown)=>run(current.current??{endpoint,body,key:newRequestKey()}),check:()=>current.current?run(current.current):Promise.resolve(null)};
 }
