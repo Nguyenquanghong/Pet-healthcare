@@ -3,6 +3,8 @@
 # only), never against the demo. Run from the repository root on the VM:
 #   sudo bash deploy/vm/load/run.sh                          # 50,100,200,400,800 users, 180 s each
 #   sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40     # quick dry run of the pipeline
+#   sudo bash deploy/vm/load/run.sh --scenario tet           # Tết hotel rush: contention for rooms (tet-rush.mjs)
+#                                                            # then database invariants checked with SQL (TET_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
@@ -12,8 +14,10 @@ cd "$(dirname "$0")/../../.."
 STAGES=50,100,200,400,800
 STAGE_SECONDS=180
 SPAWN_RATE=20
+SCENARIO=steps
 while [ $# -gt 0 ]; do
   case "$1" in
+    --scenario) SCENARIO=${2:-}; shift 2 ;;
     --stages) STAGES=${2:-}; shift 2 ;;
     --stage-seconds) STAGE_SECONDS=${2:-}; shift 2 ;;
     --spawn-rate) SPAWN_RATE=${2:-}; shift 2 ;;
@@ -22,6 +26,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet)$ ]] || { echo "--scenario steps|tet" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
@@ -72,6 +77,38 @@ bash deploy/vm/install.sh --public-url "$BASE" --image-port 8334 --skip-docker-i
   || { tail -n 30 "$OUT/install.log"; fail "pet-load did not start; see $OUT/install.log"; }
 grep -E '^(ok|FAIL)' "$OUT/install.log"
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
+
+if [ "$SCENARIO" = tet ]; then
+  TET_NIGHTS=${TET_NIGHTS:-2027-02-04,2027-02-05,2027-02-06}
+  echo "== Tết hotel rush (nights $TET_NIGHTS)"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e TET_NIGHTS="$TET_NIGHTS" ${TET_USERS:+-e TET_USERS} ${TET_BURST_SECONDS:+-e TET_BURST_SECONDS} \
+    node:24-bookworm-slim node /load/tet-rush.mjs "$BASE" /out > "$OUT/tet.log" 2>&1 \
+    || { tail -n 20 "$OUT/tet.log"; fail "tet-rush.mjs failed; see $OUT/tet.log"; }
+  head -n 1 "$OUT/tet.log"
+  # Database invariants, read straight from Core's database after the rush.
+  NIGHTS_SQL="ARRAY['${TET_NIGHTS//,/\',\'}']::date[]"
+  ACTIVE="('pending','confirmed','in_stay')"
+  q() { compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "$1"; }
+  q "SELECT room_type, night, booked, capacity FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL) ORDER BY night, room_type" > "$OUT/tet-nights.txt"
+  OVER=$(q "SELECT count(*) FROM hotel_room_nights WHERE booked > capacity")
+  ROWS=$(q "SELECT count(*) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
+  NOT_FULL=$(q "SELECT count(*) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL) AND booked < capacity")
+  DRIFT=$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.room_type = n.room_type AND b.status IN $ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")
+  DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM hotel_bookings WHERE status IN $ACTIVE AND check_in = ANY($NIGHTS_SQL) GROUP BY pet_id HAVING count(*) > 1) x")
+  verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
+  {
+    verdict "no room-night above capacity" "$OVER" 0
+    verdict "every Tết room-night sold out (3 room types x nights)" "$NOT_FULL" 0
+    verdict "room-night rows present" "$ROWS" "$(( 3 * $(tr ',' '\n' <<<"$TET_NIGHTS" | wc -l) ))"
+    verdict "trigger count equals active bookings" "$DRIFT" 0
+    verdict "no pet with two Tết stays (double-click, reload)" "$DUP" 0
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; print(("PASS" if s["server_errors"]==0 else "FAIL")+" no 5xx or transport error ("+str(s["server_errors"])+")"); print(("PASS" if r["refilled"]==r["cancelled"] else "FAIL")+" released rooms resold exactly ("+str(r["refilled"])+" of "+str(r["cancelled"])+")")' "$OUT/tet-summary.json"
+  } | tee "$OUT/tet-verdict.txt"
+  cat "$OUT/tet-nights.txt"
+  exit 0
+fi
 
 echo "== fixture: $USERS owners through the API"
 docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
