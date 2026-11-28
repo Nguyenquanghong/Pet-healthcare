@@ -184,6 +184,41 @@ rule('gateway-hides-internal-routes',()=>{
   assert.equal(blocksInternal('location /api/ { proxy_pass http://core; }'),false);
   return GATEWAYS.length+' gateway configs';
 });
+// The nginx places name their Core upstream `core_api` (keepalive, replicas), and gateway-routes-single-source maps
+// `http://core_api` to Core by name. This binds the name: every `server` of `upstream core_api` is Core's address.
+const CORE_UPSTREAM_FILES=['frontend/nginx/default.conf.template','deploy/vm/frontend.conf.template','deploy/vm/frontend-tls.conf.template'];
+// The body of each `upstream core_api { ... }`, braces counted, `${...}` of a template skipped as one token.
+const upstreamBodies=(source,name)=>{
+  const bodies=[];
+  for(const m of source.matchAll(new RegExp('(?:^|[;}\\s])upstream\\s+'+name+'\\s*\\{','g'))){
+    let i=m.index+m[0].length,depth=1;const start=i;
+    for(;i<source.length&&depth;i++){
+      if(source[i]==='$'&&source[i+1]==='{'){const end=source.indexOf('}',i);if(end<0)break;i=end;continue;}
+      if(source[i]==='{')depth++;else if(source[i]==='}')depth--;
+    }
+    bodies.push(source.slice(start,i-1));
+  }
+  return bodies;
+};
+export const coreUpstreamProblems=source=>{
+  const blocks=upstreamBodies(source,'core_api');
+  if(blocks.length!==1)return [blocks.length+' upstream core_api blocks (exactly one expected)'];
+  const servers=[...blocks[0].matchAll(/(?:^|[;{\s])server\s+([^\s;]+)/g)].map(m=>m[1]);
+  if(!servers.length)return ['upstream core_api has no server'];
+  return servers.filter(s=>s!=='api:${API_PORT}').map(s=>'upstream core_api points at '+s+', not api:${API_PORT}');
+};
+rule('gateway-upstream-is-core',()=>{
+  const found=CORE_UPSTREAM_FILES.flatMap(f=>coreUpstreamProblems(read(f)).map(p=>f+': '+p));
+  assert.deepEqual(found,[],'the gateway upstream named core_api must be Core');
+  // negative fixtures
+  const ok='upstream core_api {\n    zone core_api 64k;\n    server api:${API_PORT} resolve;\n    keepalive 32;\n}\nserver { listen 8080; }';
+  assert.deepEqual(coreUpstreamProblems(ok),[]);
+  assert.equal(coreUpstreamProblems(ok.replace('api:${API_PORT}','clinic-api:5101')).length,1,'retargeted to Clinic');
+  assert.equal(coreUpstreamProblems(ok.replace('keepalive 32;','server clinic-api:5101;\n    keepalive 32;')).length,1,'a second, foreign server');
+  assert.equal(coreUpstreamProblems(ok+'\nupstream core_api { server api:${API_PORT}; }').length,1,'two blocks');
+  assert.equal(coreUpstreamProblems('server { listen 8080; }').length,1,'no block');
+  return CORE_UPSTREAM_FILES.length+' templates; 4 must-fail fixtures';
+});
 // P08 part A: the Core gateway forwards through serviceProxy (one Circuit Breaker
 // per downstream), never a hand-written fetch in the composition root.
 export const directFetches=source=>source.split(/\r?\n/).flatMap((line,index)=>/(^|[^\w.])fetch\s*\(/.test(line)?['line '+(index+1)]:[]);
