@@ -37,8 +37,8 @@ def main(root):
     windows = [(i * length + SETTLE, (i + 1) * length) for i in range(len(stages))]
 
     req = [dict(n=0, ok=0, ms=[], status=defaultdict(int), ops=defaultdict(list), errors_by_op=defaultdict(int)) for _ in stages]
-    with open(root / 'requests.csv', encoding='utf-8') as f:
-        for row in csv.DictReader(f):
+    for row in (r for path in sorted(root.glob('requests*.csv')) for r in csv.DictReader(open(path, encoding='utf-8'))):
+        if True:
             t = float(row['t'])
             for i, (a, b) in enumerate(windows):
                 if a <= t < b:

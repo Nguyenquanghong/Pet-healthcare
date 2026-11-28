@@ -31,8 +31,9 @@ in_repo_root
 [ "$(id -u)" = 0 ] || fail "run with sudo."
 NCPU=$(nproc)
 [ "$NCPU" -ge 4 ] || fail "needs at least 4 vCPU, found $NCPU."
-GEN_CPUS=0
-SERVER_CPUS="1-$((NCPU - 1))"
+# One generator process (CPU 0) below 16 vCPU; two (CPUs 0-1) from 16 on, where one core would cap the load first.
+if [ "$NCPU" -ge 16 ]; then GEN_PROCS=2; GEN_CPUS=0-1; SERVER_CPUS="2-$((NCPU - 1))"; else GEN_PROCS=1; GEN_CPUS=0; SERVER_CPUS="1-$((NCPU - 1))"; fi
+GEN_PROCS=${LOAD_GEN_PROCS:-$GEN_PROCS}   # override, e.g. to try the multi-process path on a smaller VM
 BASE=http://127.0.0.1:8080
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$PWD/.vm-private/load/$STAMP
@@ -84,7 +85,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,
- "generator_cpus":"$GEN_CPUS","server_cpus":"$SERVER_CPUS","nproc":$NCPU,
+ "generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
  "workload":"PCN mix with bridge booking grid (deploy/vm/load/locustfile.py)","limits":"per-IP and per-QR limits raised (docker-compose.load.yml); per-account limits default"}
@@ -109,8 +110,8 @@ set +e
 docker run --rm --name pet-load-gen --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
   -e LOAD_FIXTURE=/out/fixture.json -e LOAD_REQUESTS=/out/requests.csv -e LOAD_START_FILE=/out/start.txt \
-  -e LOAD_STAGES="$STAGES" -e LOAD_STAGE_SECONDS="$STAGE_SECONDS" -e LOAD_SPAWN_RATE="$SPAWN_RATE" \
-  pet-load-locust:2.44.4 locust -f /load/locustfile.py --headless --host "$BASE" --only-summary > "$OUT/locust.log" 2>&1
+  -e LOAD_STAGES="$STAGES" -e LOAD_STAGE_SECONDS="$STAGE_SECONDS" -e LOAD_SPAWN_RATE="$SPAWN_RATE" -e LOAD_GEN_PROCS="$GEN_PROCS" \
+  pet-load-locust:2.44.4 locust -f /load/locustfile.py --headless --host "$BASE" --only-summary $([ "$GEN_PROCS" -gt 1 ] && echo --processes "$GEN_PROCS") > "$OUT/locust.log" 2>&1
 echo "locust exit $? (non-zero when any request failed)" >> "$OUT/locust.log"
 set -e
 kill "$SAMPLER" 2>/dev/null || true; SAMPLER=

@@ -27,10 +27,37 @@ services:
       replicas: ${CORE_API_REPLICAS:-2}
     environment:
       CORS_ORIGIN: ${CORS_ORIGIN:?Run deploy/vm/install.sh --public-url ...}
+      CLINIC_SERVICE_URL: http://clinic-gateway:5101
+    depends_on:
+      clinic-gateway:
+        condition: service_healthy
 
+  # Clinic was the next bottleneck with two Core instances (one Node event loop near 1 core). Its instances share
+  # nothing in memory either (slots, dedup and outbox are in its database), as the bridge study's 2x2 table ran them.
+  # Core reaches them through clinic-gateway (clinic-gateway.conf), which balances the calls.
   clinic-api:
+    deploy:
+      replicas: ${CLINIC_API_REPLICAS:-2}
     environment:
       BLOB_PUBLIC_ENDPOINT: ${BLOB_PUBLIC_ENDPOINT:?Run deploy/vm/install.sh --public-url ...}
+
+  clinic-gateway:
+    image: nginxinc/nginx-unprivileged:stable-alpine
+    volumes:
+      - ./deploy/vm/clinic-gateway.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      clinic-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5101/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  core-billing:
+    environment:
+      CLINIC_SERVICE_URL: http://clinic-gateway:5101
 
   clinic-worker:
     environment:

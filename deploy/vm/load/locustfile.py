@@ -29,13 +29,31 @@ SLOTS = itertools.count()
 PHONES = itertools.count(1)
 START = None
 ENV = None
-OUT = open(os.environ['LOAD_REQUESTS'], 'w', newline='', encoding='utf-8')
-ROWS = csv.writer(OUT)
-ROWS.writerow(['t', 'users', 'name', 'status', 'ms', 'ok'])
+# With --processes N every worker counts from 0: owners and booking slots are interleaved by worker index so no two
+# workers drive the same owner or book the same slot.
+PROCS = int(os.environ.get('LOAD_GEN_PROCS', '1'))
+
+
+def worker():
+    return (getattr(ENV.runner, 'worker_index', 0) or 0) if ENV is not None and ENV.runner is not None else 0
+# One file per process, opened on first use: with --processes N, Locust forks workers after importing this file,
+# and a file opened here would be shared by all of them. analyze.py reads every requests*.csv.
+OUT = None
+ROWS = None
+
+
+def rows():
+    global OUT, ROWS
+    if ROWS is None:
+        base, ext = os.path.splitext(os.environ['LOAD_REQUESTS'])
+        OUT = open(f'{base}.{os.getpid()}{ext}', 'w', newline='', encoding='utf-8')
+        ROWS = csv.writer(OUT)
+        ROWS.writerow(['t', 'users', 'name', 'status', 'ms', 'ok'])
+    return ROWS
 
 
 def booking_slot():
-    n = next(SLOTS)
+    n = next(SLOTS) * PROCS + worker()
     day = date(2099, 1, 1) + timedelta(days=n // 19)
     minutes = 8 * 60 + 30 * (n % 19)
     return day.isoformat(), f'{minutes // 60:02d}:{minutes % 60:02d}'
@@ -59,14 +77,14 @@ def on_start(environment, **kwargs):
 @events.request.add_listener
 def on_request(request_type, name, response_time, response_length, response=None, exception=None, **kwargs):
     status = getattr(response, 'status_code', 0) if response is not None else 0
-    ROWS.writerow([f'{time.monotonic() - START:.3f}', ENV.runner.user_count if ENV and ENV.runner else 0,
+    rows().writerow([f'{time.monotonic() - START:.3f}', ENV.runner.user_count if ENV and ENV.runner else 0,
                    name, status, f'{response_time:.1f}', 0 if exception else 1])
 
 
 @events.quitting.add_listener
 def on_quit(environment, **kwargs):
-    OUT.flush()
-    OUT.close()
+    if OUT is not None:
+        OUT.close()
 
 
 class Steps(LoadTestShape):
@@ -81,7 +99,7 @@ class Owner(FastHttpUser):
     connection_timeout = 10.0
 
     def on_start(self):
-        self.fixture = USERS[next(INDEX) % len(USERS)]
+        self.fixture = USERS[(next(INDEX) * PROCS + worker()) % len(USERS)]
         self.auth = {'Authorization': 'Bearer ' + self.fixture['token']}
 
     def call(self, method, path, name, expected=200, json_body=None, auth=True):

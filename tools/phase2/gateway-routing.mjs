@@ -68,6 +68,7 @@ export const ROUTING_EXCEPTIONS=[];
 export const PROXY_SWEEP_IGNORE=[
   {file:'tools/phase2/check-architecture-rules.mjs',reason:'the rule and its fixtures'},
   {file:'tools/phase2/gateway-routing.mjs',reason:'the reader and its patterns'},
+  {file:'deploy/vm/clinic-gateway.conf',reason:'internal Core to Clinic hop of the one-VM demo (CLINIC_SERVICE_URL of api and core-billing, never published): it balances Core calls over the Clinic instances and carries no browser /api traffic'},
   {file:'tools/phase2/billing.test.mjs',only:'fetch(clinicBases[0]+req.url',reason:'a stand-in for the private Core to Clinic billing hop (CLINIC_SERVICE_URL), which carries no /api gateway traffic'},
 ];
 
