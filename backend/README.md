@@ -1,14 +1,7 @@
 # Backend
 
-Express REST API backed by PostgreSQL through Prisma.
+Express REST API dùng Prisma và PostgreSQL, chia tầng route → application/domain → infrastructure.
 
-Copy `.env.example` to `.env`, provide `DATABASE_URL` and `JWT_SECRET`, then run migrations before starting the service.
+Chạy cùng frontend bằng Docker Compose theo [README ở thư mục gốc](../README.md#chạy-toàn-bộ-ứng-dụng-bằng-docker-compose-trên-máy-mới). Cấu hình trong `.env.docker` ở thư mục gốc; Compose chạy dịch vụ `migrate` trước khi khởi động `api`.
 
-```bash
-npm run db:generate
-npm run db:migrate
-npm run db:seed
-npm run dev -w backend
-```
-
-Use `npm run db:deploy -w backend` instead of `db:migrate` in production.
+API mặc định ở `http://localhost:5000/api`; kiểm tra kết nối database tại `/api/health`, đặc tả OpenAPI tại `/api/openapi.json` và Swagger UI tại `/api/docs/`.

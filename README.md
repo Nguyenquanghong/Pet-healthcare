@@ -90,9 +90,22 @@ Với DB đang dùng, **không chạy `up` để tự cutover**: kiểm backup v
 
 Kiểm bản sửa bằng `node tools/docker/test-notifications.mjs`: tự tạo project UUID/volume thử riêng, build lại với cache, kiểm gửi/đọc/outbox/inbox và dừng đúng project đó; không đọc `.env.docker`, không seed/reset/xóa volumes. Artifacts ở `test-results/phase2/a01-*`. Kiểm này chưa khởi động frontend.
 
-Compose bật `TRUST_PROXY_HOPS=1` cho API để giới hạn đăng nhập theo địa chỉ người dùng qua Nginx. Nginx ghi lại các header proxy; cổng API trên host chỉ mở ở `127.0.0.1` để truy cập trực tiếp từ cùng máy. Khi truy cập từ máy khác, dùng cổng frontend và `/api/` qua Nginx. Backend chạy trực tiếp mặc định không tin header proxy.
+Compose bật `TRUST_PROXY_HOPS=1` (monolith) và `TRUST_PROXY_CIDRS` (runtime dùng chung) cho API để giới hạn đăng nhập theo địa chỉ người dùng qua Nginx; mạng Compose có subnet cố định `${PET_NET_PREFIX:-10.231.240}.0/24`, frontend giữ địa chỉ `.10` và là proxy duy nhất được tin, nên header `X-Forwarded-For` do client gửi không đổi được bucket. Đổi `PET_NET_PREFIX` trong file env nếu dải này trùng mạng khác. Nginx cho body tối đa 8 MB ở `/api/` (ảnh y tế 5 MB thành khoảng 7 MB base64) và trả 404 cho `/internal`, `/metrics`, `/health`. Nginx ghi lại các header proxy; cổng API trên host chỉ mở ở `127.0.0.1` để truy cập trực tiếp từ cùng máy. Khi truy cập từ máy khác, dùng cổng frontend và `/api/` qua Nginx. Backend chạy trực tiếp mặc định không tin header proxy.
 
-Seed `backend/prisma/seed.ts` là fixture Pha 1, không dùng để khởi tạo stack đã tách Notification hoặc Clinic: nó ghi bảng legacy và sẽ làm guard cutover từ chối lần khởi động tiếp theo. Test pha 2 tự tạo tài khoản/dữ liệu tổng hợp trong môi trường được đánh dấu; không sinh tài khoản admin mặc định trên database đang dùng. Dừng ứng dụng bằng `docker compose --env-file .env.docker stop` (thêm hai `-f` nếu dùng chế độ pha 2); giữ volume database. Không dùng `down -v` nếu cần giữ dữ liệu.
+Seed `backend/prisma/seed.ts` là fixture Pha 1, không dùng cho stack đã tách. Đã kiểm trên project thử: nó ghi 3 tài khoản, 2 thú cưng, 2 lịch hẹn, 1 bệnh án, 1 đặt phòng và không ghi bảng `notifications`. Guard cutover có thật, nằm ở `tools/docker/core-local-start.mjs` (lệnh khởi động của service `api`). Ở chế độ strict (`docker-compose.phase2.yml`, `PHASE2_RUNTIME_REQUIRED=1`) nó từ chối khởi động với `LOCAL_CLINIC_MIGRATION_REQUIRED` khi Core còn lịch hẹn, bệnh án, ảnh y tế hoặc lịch sử trạng thái lịch hẹn, và seed Pha 1 làm nó từ chối. `LOCAL_NOTIFICATION_MIGRATION_REQUIRED` chỉ kích hoạt khi bảng `notifications` có dòng, seed Pha 1 không làm vậy. Chỉ với root Compose không có overlay thì không guard nào từ chối seed này. Test pha 2 tự tạo tài khoản/dữ liệu tổng hợp trong môi trường được đánh dấu; không sinh tài khoản admin mặc định trên database đang dùng. Dừng ứng dụng bằng `docker compose --env-file .env.docker stop` (thêm hai `-f` nếu dùng chế độ pha 2); giữ volume database. Không dùng `down -v` nếu cần giữ dữ liệu.
+
+**Dữ liệu mẫu cho stack tách:** `tools/phase2/dev-seed.mjs` (khoảng 5 tài khoản gồm admin, bác sĩ, 3 chủ nuôi; 9 thú cưng; lịch hẹn đủ 7 trạng thái; đặt phòng đủ 6 trạng thái; hóa đơn chưa thu, chọn trả tại quầy và đã thu; một bệnh án). Tài khoản ghi thẳng vào DB Core, phần còn lại đi qua API ở cổng frontend nên outbox, saga hóa đơn và Notification đều chạy; ngày tính theo lúc chạy. Chỉ chạy trên DB đã được đánh dấu: stack thử mới, chưa có tài khoản hay thú cưng, và máy này (DB và API phải ở 127.0.0.1), `NODE_ENV` khác `production`.
+
+```powershell
+# DB Core của overlay pha 2 publish ở 127.0.0.1:$CORE_DB_PORT (mặc định 5432); đúng mật khẩu trong file env của project thử
+$env:DEV_SEED_DATABASE_URL = "postgresql://nipopeto:<mật-khẩu>@127.0.0.1:5432/nipopeto?schema=public"
+$env:DEV_SEED_API_URL = "http://127.0.0.1:5173"   # cổng FRONTEND_PORT
+npm run build                  # một lần: cần backend/dist để băm mật khẩu đúng định dạng
+npm run dev:seed -- --mark     # thao tác riêng, chỉ được với DB chưa có tài khoản/thú cưng
+npm run dev:seed               # chạy lại lần hai không nhân đôi dữ liệu
+```
+
+Mật khẩu chung của các tài khoản lấy từ `DEV_SEED_PASSWORD`, nếu không có thì sinh ngẫu nhiên, in ra và ghi cùng tên đăng nhập vào `test-results/dev-seed/<marker>.json` (không commit). Không chạy với DB đang dùng thật: lệnh `--mark` từ chối DB đã có tài khoản. Ingress của compose (upload ảnh, chặn /internal /metrics /health, giới hạn theo từng client) được `npm run test:docker:ingress` kiểm trên project thử riêng.
 
 ## Phân trang và tải theo màn hình (02/10/2026)
 
@@ -267,5 +280,3 @@ Password hash/verify trên HTTP dùng PBKDF2 bất đồng bộ, giữ tương t
 | Docker | `Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`, `frontend/nginx/default.conf.template`; Compose gồm PostgreSQL, migration, API và frontend Nginx |
 | GitHub và README | Bản hiện tại thuộc nhánh `baseline/phase1-bootstrap`; cấu hình Docker và README cập nhật cần được commit/push cùng bản bàn giao |
 | Kaggle CPU | Hai kịch bản API, 1–100 người dùng đồng thời; đợt đo ngày 01/10/2026 hoàn thành 16/16 lượt, 72.107 yêu cầu, 0 lỗi |
-
-commit test vscode
