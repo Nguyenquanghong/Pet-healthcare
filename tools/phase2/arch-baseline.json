@@ -64,9 +64,9 @@
       "kind": "measured",
       "better": "lower",
       "values": {
-        "longest": 135,
-        "over100": 2,
-        "over80": 9
+        "longest": 100,
+        "over100": 0,
+        "over80": 8
       }
     },
     "S10": {

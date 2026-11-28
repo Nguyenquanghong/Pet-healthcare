@@ -101,7 +101,27 @@ export interface SessionRevocationPayload {
 export function parseEnvelope(raw: string): Envelope {
   if (Buffer.byteLength(raw) > 32768) throw new Error('EVENT_TOO_LARGE');
   const e = JSON.parse(raw);
-  if (
+  if (invalidEnvelope(e)) throw new Error('INVALID_ENVELOPE');
+  if (e.eventType.startsWith('directory.')) {
+    if (invalidDirectory(e)) throw new Error('INVALID_DIRECTORY');
+    return e;
+  }
+  if (e.eventType === 'identity.sessions-revoked.v1') {
+    if (invalidSessionRevocation(e)) throw new Error('INVALID_SESSION_REVOCATION');
+    return e;
+  }
+  if (e.eventType.startsWith('billing.') && e.producer !== 'core') throw new Error('INVALID_PRODUCER');
+  if (e.eventType === 'notification.requested.v1') {
+    if (invalidNotification(e.payload)) throw new Error('INVALID_NOTIFICATION');
+    return e;
+  }
+  if (invalidOperationPayload(e)) throw new Error('INVALID_PAYLOAD');
+  return e;
+}
+// The checks below return true when the parsed JSON (untyped) breaks the rule; each throws one error code in parseEnvelope.
+type Parsed = any;
+function invalidEnvelope(e: Parsed): boolean {
+  return (
     !e ||
     e.schemaVersion !== 1 ||
     !eventTypes.includes(e.eventType) ||
@@ -115,98 +135,89 @@ export function parseEnvelope(raw: string): Envelope {
     !e.payload ||
     typeof e.payload !== 'object' ||
     Array.isArray(e.payload)
-  )
-    throw new Error('INVALID_ENVELOPE');
-  if (e.eventType.startsWith('directory.')) {
-    const p = e.payload;
-    if (
-      e.producer !== 'core' ||
-      p.id !== e.aggregateId ||
-      p.sourceVersion !== e.aggregateVersion ||
-      typeof p.displayName !== 'string' ||
-      !p.displayName ||
-      p.displayName.length > 200 ||
-      !Object.keys(p).every(k =>
-        ['id', 'sourceVersion', 'displayName', 'ownerId', 'species', 'phone', 'breed', 'deletedAt'].includes(k),
-      ) ||
-      !['phone', 'breed'].every(k => p[k] == null || (typeof p[k] === 'string' && p[k].length <= 200)) ||
-      (p.deletedAt != null && (typeof p.deletedAt !== 'string' || !Number.isFinite(Date.parse(p.deletedAt)))) ||
-      (e.eventType === 'directory.pet-upserted.v1' && (typeof p.ownerId !== 'string' || !p.ownerId)) ||
-      (p.ownerId !== undefined && (typeof p.ownerId !== 'string' || !p.ownerId)) ||
-      (p.species !== undefined && !['dog', 'cat', 'rabbit', 'other'].includes(p.species))
+  );
+}
+function invalidDirectory(e: Parsed): boolean {
+  const p = e.payload;
+  return (
+    e.producer !== 'core' ||
+    p.id !== e.aggregateId ||
+    p.sourceVersion !== e.aggregateVersion ||
+    typeof p.displayName !== 'string' ||
+    !p.displayName ||
+    p.displayName.length > 200 ||
+    !Object.keys(p).every(k =>
+      ['id', 'sourceVersion', 'displayName', 'ownerId', 'species', 'phone', 'breed', 'deletedAt'].includes(k),
+    ) ||
+    !['phone', 'breed'].every(k => p[k] == null || (typeof p[k] === 'string' && p[k].length <= 200)) ||
+    (p.deletedAt != null && (typeof p.deletedAt !== 'string' || !Number.isFinite(Date.parse(p.deletedAt)))) ||
+    (e.eventType === 'directory.pet-upserted.v1' && (typeof p.ownerId !== 'string' || !p.ownerId)) ||
+    (p.ownerId !== undefined && (typeof p.ownerId !== 'string' || !p.ownerId)) ||
+    (p.species !== undefined && !['dog', 'cat', 'rabbit', 'other'].includes(p.species))
+  );
+}
+function invalidSessionRevocation(e: Parsed): boolean {
+  const p = e.payload,
+    at =
+      typeof p.revokedBefore === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/.test(p.revokedBefore)
+        ? Date.parse(p.revokedBefore)
+        : NaN;
+  return (
+    e.producer !== 'core' ||
+    e.aggregateType !== 'user' ||
+    p.userId !== e.aggregateId ||
+    !Number.isFinite(at) ||
+    e.aggregateVersion !== Math.floor(at / 1000) ||
+    Object.keys(p).length !== 2 ||
+    !Object.keys(p).every(k => ['userId', 'revokedBefore'].includes(k))
+  );
+}
+function invalidNotification(p: Parsed): boolean {
+  const role = p.recipientRole === undefined ? 'owner' : p.recipientRole;
+  const text = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  return (
+    !text(p.notificationId, 128) ||
+    !text(p.title, 10000) ||
+    !text(p.message, 10000) ||
+    !(role === 'owner' ? text(p.recipientOwnerId, 200) : role === 'admin' && p.recipientOwnerId === null) ||
+    (p.type !== undefined && !text(p.type, 128)) ||
+    (p.status !== undefined && !['sent', 'read'].includes(p.status)) ||
+    !['actionUrl', 'relatedPetId', 'relatedAppointmentId', 'relatedBookingId', 'sentByStaffId'].every(
+      k => p[k] == null || text(p[k], k === 'actionUrl' ? 2000 : 200),
+    ) ||
+    !['createdAt', 'sentAt'].every(
+      k =>
+        p[k] === undefined ||
+        (typeof p[k] === 'string' && /^\d{4}-\d\d-\d\dT/.test(p[k]) && Number.isFinite(Date.parse(p[k]))),
+    ) ||
+    !Object.keys(p).every(k =>
+      [
+        'notificationId',
+        'recipientOwnerId',
+        'recipientRole',
+        'title',
+        'message',
+        'type',
+        'status',
+        'actionUrl',
+        'relatedPetId',
+        'relatedAppointmentId',
+        'relatedBookingId',
+        'sentByStaffId',
+        'createdAt',
+        'sentAt',
+      ].includes(k),
     )
-      throw new Error('INVALID_DIRECTORY');
-    return e;
-  }
-  if (e.eventType === 'identity.sessions-revoked.v1') {
-    const p = e.payload,
-      at =
-        typeof p.revokedBefore === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,3})?Z$/.test(p.revokedBefore)
-          ? Date.parse(p.revokedBefore)
-          : NaN;
-    if (
-      e.producer !== 'core' ||
-      e.aggregateType !== 'user' ||
-      p.userId !== e.aggregateId ||
-      !Number.isFinite(at) ||
-      e.aggregateVersion !== Math.floor(at / 1000) ||
-      Object.keys(p).length !== 2 ||
-      !Object.keys(p).every(k => ['userId', 'revokedBefore'].includes(k))
-    )
-      throw new Error('INVALID_SESSION_REVOCATION');
-    return e;
-  }
-  if (e.eventType.startsWith('billing.') && e.producer !== 'core') throw new Error('INVALID_PRODUCER');
-  if (e.eventType === 'notification.requested.v1') {
-    const p = e.payload;
-    const role = p.recipientRole === undefined ? 'owner' : p.recipientRole;
-    const text = (v: unknown, max: number) => typeof v === 'string' && v.length > 0 && v.length <= max;
-    if (
-      !text(p.notificationId, 128) ||
-      !text(p.title, 10000) ||
-      !text(p.message, 10000) ||
-      !(role === 'owner' ? text(p.recipientOwnerId, 200) : role === 'admin' && p.recipientOwnerId === null) ||
-      (p.type !== undefined && !text(p.type, 128)) ||
-      (p.status !== undefined && !['sent', 'read'].includes(p.status)) ||
-      !['actionUrl', 'relatedPetId', 'relatedAppointmentId', 'relatedBookingId', 'sentByStaffId'].every(
-        k => p[k] == null || text(p[k], k === 'actionUrl' ? 2000 : 200),
-      ) ||
-      !['createdAt', 'sentAt'].every(
-        k =>
-          p[k] === undefined ||
-          (typeof p[k] === 'string' && /^\d{4}-\d\d-\d\dT/.test(p[k]) && Number.isFinite(Date.parse(p[k]))),
-      ) ||
-      !Object.keys(p).every(k =>
-        [
-          'notificationId',
-          'recipientOwnerId',
-          'recipientRole',
-          'title',
-          'message',
-          'type',
-          'status',
-          'actionUrl',
-          'relatedPetId',
-          'relatedAppointmentId',
-          'relatedBookingId',
-          'sentByStaffId',
-          'createdAt',
-          'sentAt',
-        ].includes(k),
-      )
-    )
-      throw new Error('INVALID_NOTIFICATION');
-    return e;
-  }
+  );
+}
+function invalidOperationPayload(e: Parsed): boolean {
   const required = e.eventType === 'billing.invoice-issued.v1' ? ['operationId', 'invoiceId'] : ['operationId'];
-  if (
+  return (
     !required.every(k => typeof e.payload[k] === 'string' && e.payload[k].length > 0 && e.payload[k].length <= 128) ||
     (e.payload.appointmentId !== undefined &&
       (typeof e.payload.appointmentId !== 'string' ||
         !e.payload.appointmentId ||
         e.payload.appointmentId.length > 128)) ||
     !Object.keys(e.payload).every(k => ['operationId', 'invoiceId', 'appointmentId'].includes(k))
-  )
-    throw new Error('INVALID_PAYLOAD');
-  return e;
+  );
 }
