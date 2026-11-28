@@ -43,6 +43,10 @@ async function send(target: ProxyTarget, req: Request, url: URL) {
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  // The client's own address, as Core resolved it under its trust-proxy setting, so the downstream service's
+  // per-client limits see each client rather than Core (which would make them one limit shared by everybody).
+  // Always Core's value: an X-Forwarded-For the client sent is never passed on.
+  if (req.ip) headers['x-forwarded-for'] = req.ip;
   const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? JSON.stringify(req.body ?? {}) : undefined;
   if (body !== undefined) headers['content-type'] = 'application/json';
   const response = await fetch(url, {

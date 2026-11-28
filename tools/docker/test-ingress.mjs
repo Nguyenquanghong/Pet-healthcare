@@ -24,11 +24,14 @@ assert.match(project, /^pet-k0-[a-f0-9]{8}$/);
 const dir = resolve('test-results/k0/' + project), log = resolve(dir, 'docker.log'), results = [];
 mkdirSync(dir, { recursive: true });
 const envFile = resolve(dir, '.env');
+// Clinic's per-client write limit for this project: above what the seed writes through Clinic in a minute, low enough
+// for the check below to reach it quickly.
+const CLINIC_WRITE_LIMIT = 200;
 const secret = () => randomBytes(24).toString('hex');
 const freePort = async () => { const s = createServer(); await new Promise((ok, fail) => { s.once('error', fail); s.listen(0, '127.0.0.1', ok); }); const p = s.address().port; await new Promise(ok => s.close(ok)); return p; };
 const [port, frontendPort, dbPort, blobPort] = [await freePort(), await freePort(), await freePort(), await freePort()];
 const prefix = freeNetworkPrefix(), password = secret(), seedPassword = secret() + 'Aa1!';
-writeFileSync(envFile, `POSTGRES_PASSWORD=${password}\nDATABASE_URL=postgresql://nipopeto:${password}@postgres:5432/nipopeto?schema=public\nPORT=${port}\nFRONTEND_PORT=${frontendPort}\nCORE_DB_PORT=${dbPort}\nBLOB_PORT=${blobPort}\nBLOB_PUBLIC_ENDPOINT=http://127.0.0.1:${blobPort}\nPET_NET_PREFIX=${prefix}\n`, { flag: 'wx', mode: 0o600 });
+writeFileSync(envFile, `POSTGRES_PASSWORD=${password}\nDATABASE_URL=postgresql://nipopeto:${password}@postgres:5432/nipopeto?schema=public\nPORT=${port}\nFRONTEND_PORT=${frontendPort}\nCORE_DB_PORT=${dbPort}\nBLOB_PORT=${blobPort}\nBLOB_PUBLIC_ENDPOINT=http://127.0.0.1:${blobPort}\nPET_NET_PREFIX=${prefix}\nCLINIC_API_WRITE_IP_LIMIT=${CLINIC_WRITE_LIMIT}\n`, { flag: 'wx', mode: 0o600 });
 preparePhase2(envFile);
 const composeArgs = ['compose', '--project-name', project, '--env-file', envFile, '-f', resolve('docker-compose.yml'), '-f', resolve('docker-compose.phase2.yml')];
 const baseEnv = { ...process.env, COMPOSE_PARALLEL_LIMIT: '1' };
@@ -59,11 +62,21 @@ async function http(base, path, { token, method = 'GET', body, headers = {} } = 
   const res = await fetch(base + path, { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), signal: AbortSignal.timeout(60000) });
   const text = await res.text();
   let json; try { json = JSON.parse(text); } catch { json = undefined; }
-  return { status: res.status, type: res.headers.get('content-type') ?? '', json, text: text.slice(0, 200) };
+  return { status: res.status, type: res.headers.get('content-type') ?? '', instance: res.headers.get('x-service-instance') ?? '', json, text: text.slice(0, 200) };
 }
 // Unauthenticated rescue reports count against the per-IP bucket (20 per 15 minutes) before any route runs.
 const rescueUrl = () => '/api/public/pets/k0-' + randomBytes(8).toString('hex') + '/rescue-reports';
 const rescue = (base, headers = {}) => http(base, rescueUrl(), { method: 'POST', body: { message: 'x' }, headers });
+// Writes that Core proxies to Clinic, sent from inside another container (its own source address). An empty body is
+// refused by Clinic (422) after its limiter has counted it, so nothing is created.
+const clinicWritesFrom = async (service, count, token) => JSON.parse((await exec(service, ['node', '--input-type=module', '-'], `
+  const out = [];
+  for (let i = 0; i < ${count}; i++) {
+    const res = await fetch('http://frontend:8080/api/appointments', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ${token}' }, body: '{}' });
+    out.push(res.status);
+    await res.arrayBuffer();
+  }
+  console.log(JSON.stringify(out));`)).trim().split('\n').at(-1));
 const rescueFrom = async (service, count, forge) => JSON.parse((await exec(service, ['node', '--input-type=module', '-'], `
   const out = [];
   for (let i = 0; i < ${count}; i++) {
@@ -169,6 +182,25 @@ try {
     const [notificationIp, clinicIp] = [await address('notification-api'), await address('clinic-api')];
     assert.ok(notificationIp !== clinicIp && seen.has(notificationIp) && seen.has(clinicIp), `nginx saw ${[...seen]}; containers are ${notificationIp}, ${clinicIp}`);
     return `nginx saw ${[...seen].join(', ')}`;
+  });
+  await check('Clinic counts each client behind Core on its own, not Core as one client', async () => {
+    // Core passes each client's address on (serviceProxy, X-Forwarded-For) and Clinic trusts only Core's half of the
+    // network; without that every client of Clinic shares one write bucket, and one busy client blocks everybody.
+    // Three owners in turn, so no account reaches its own write limit (120/min) before the address does.
+    const owners = [owner, ...await Promise.all(['vanhung@example.test', 'ngocmai@example.test'].map(email => login('/api/auth/owner/login', { email, password: seedPassword })))];
+    const host = [];
+    let last;
+    for (let i = 0; i < CLINIC_WRITE_LIMIT + 20 && last?.status !== 429; i++) {
+      last = await http(origin, '/api/appointments', { token: owners[i % 3], method: 'POST', body: {} });
+      host.push(last.status);
+    }
+    assert.equal(last.status, 429, `the host never reached Clinic's write limit (${CLINIC_WRITE_LIMIT}): ${[...new Set(host)]}`);
+    // The refusal must be Clinic's own (Core passes its X-Service-Instance back as clinic:<id>), not a Core limit;
+    // earlier writes of the host in the same minute (seed, image upload) count too, so the number varies.
+    assert.match(last.instance, /^clinic:/, `the 429 after ${host.length - 1} writes came from ${last.instance || 'Core'}, not Clinic`);
+    const other = await clinicWritesFrom('notification-api', 2, owners[2]);
+    assert.ok(other.every(s => s !== 429), `another client was refused while only the host was limited: ${other}`);
+    return `host limited after ${host.length - 1} writes; another client then got ${other}`;
   });
   await check('A forged X-Forwarded-For neither dodges nor shares a limiter bucket', async () => {
     const forged = [];

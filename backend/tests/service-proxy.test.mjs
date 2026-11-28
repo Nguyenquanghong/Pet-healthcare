@@ -64,7 +64,8 @@ test('Clinic routes: allowed headers go both ways, body and status pass through,
       'X-Service-Token': 'private-fixture', 'Set-Cookie': 'internal=private' } });
     const res = await fetch(base + '/api/medical-records/r1', { method: 'PATCH', headers: {
       Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'key-1', 'X-Clinic-Min-Version': 'v1',
-      'X-Clinic-Read-Consistency': 'strong', 'X-Service-Token': 'untrusted-client-value', Cookie: 'session=private' }, body: JSON.stringify({ title: 'T', expectedRevision: 3 }) });
+      'X-Clinic-Read-Consistency': 'strong', 'X-Service-Token': 'untrusted-client-value', Cookie: 'session=private',
+      'X-Forwarded-For': '203.0.113.9' }, body: JSON.stringify({ title: 'T', expectedRevision: 3 }) });
     assert.equal(res.status, 409);
     assert.deepEqual(await res.json(), { error: 'Fixture conflict', code: 'MEDICAL_RECORD_STALE' });
     assert.equal(res.headers.get('x-service-instance'), 'clinic:replica-1');
@@ -79,6 +80,10 @@ test('Clinic routes: allowed headers go both ways, body and status pass through,
     for (const [name, value] of [['authorization', `Bearer ${token}`], ['idempotency-key', 'key-1']]) assert.equal(call.headers[name], value, name);
     assert.equal(call.headers['x-clinic-min-version'], undefined); assert.equal(call.headers['x-clinic-read-consistency'], undefined);
     assert.equal(call.headers['x-service-token'], undefined); assert.equal(call.headers.cookie, undefined);
+    // The client's address as Core resolved it (no trusted proxy here: the socket), never the value the client sent;
+    // without it Clinic's per-client limits count every client as Core.
+    assert.match(call.headers['x-forwarded-for'], /127\.0\.0\.1$/);
+    assert.notEqual(call.headers['x-forwarded-for'], '203.0.113.9');
     state.reply = () => ({ status: 204 });
     const deleted = await fetch(base + '/api/medical-records/r1?expectedRevision=4', { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
     assert.equal(deleted.status, 204); assert.equal(await deleted.text(), '');

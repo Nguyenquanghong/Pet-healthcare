@@ -34,6 +34,10 @@ services:
   notification-api:
     environment:
       PHASE2_RUNTIME_REQUIRED: "1"
+      # Core passes each client's address as X-Forwarded-For (serviceProxy); trusting only Core's half of the
+      # network (.128/25: Core, clinic-gateway; the frontend is .10) lets per-client limits here count clients,
+      # not Core. Without it every client shares one bucket (the VM load test: 429 for everybody after ~1000 writes/min).
+      TRUST_PROXY_CIDRS: ${PET_NET_PREFIX:-10.231.240}.128/25
       REDIS_URL: redis://redis:6379
       RATE_LIMIT_NAMESPACE: nipopeto.local.v1
       RATE_LIMIT_KEY_SECRET: ${RATE_LIMIT_KEY_SECRET:?Prepare phase2 configuration}
@@ -120,6 +124,13 @@ services:
       BROKER_URL: amqp://notification:${BROKER_PASSWORD:?Prepare phase2 configuration}@rabbitmq:5672
       BROKER_PREFIX: nipopeto.local.v1
       PORT: "5101"
+      # The per-client write limit of Clinic (runtime default 1000/min); test:docker:ingress lowers it to prove each client
+      # gets its own bucket behind Core.
+      API_WRITE_IP_LIMIT: ${CLINIC_API_WRITE_IP_LIMIT:-1000}
+      # Core passes each client's address as X-Forwarded-For (serviceProxy); trusting only Core's half of the
+      # network (.128/25: Core, clinic-gateway; the frontend is .10) lets per-client limits here count clients,
+      # not Core. Without it every client shares one bucket (the VM load test: 429 for everybody after ~1000 writes/min).
+      TRUST_PROXY_CIDRS: ${PET_NET_PREFIX:-10.231.240}.128/25
       BLOB_ENDPOINT: http://blob:8333
       BLOB_PUBLIC_ENDPOINT: ${BLOB_PUBLIC_ENDPOINT:-http://127.0.0.1:8333}
       BLOB_BUCKET: medical-images
