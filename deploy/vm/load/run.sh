@@ -4,7 +4,7 @@
 #   sudo bash deploy/vm/load/run.sh                          # 50,100,200,400,800 users, 180 s each
 #   sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40     # quick dry run of the pipeline
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
-# failure. Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
+# failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -56,6 +56,15 @@ finish() {
 trap finish EXIT
 
 if [ "$DEMO_RUNNING" -gt 0 ]; then echo "== stopping the demo for the run"; demo stop >/dev/null; fi
+
+# Fresh databases for every run, as the bridge study gave every member: a previous fixture fills the same visit
+# slots and hotel nights (capacity 2 per slot, 10 rooms per night) and would make the runs incomparable. Only the
+# load project's own volumes; the demo's are never touched.
+[ "$PROJECT" = pet-load ] || fail "refusing to reset project $PROJECT"
+if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pet-load)" ]; then
+  echo "== resetting pet-load volumes (load data only)"
+  compose down -v --remove-orphans > "$OUT/reset.log" 2>&1
+fi
 
 echo "== pet-load stack"
 bash deploy/vm/install.sh --public-url "$BASE" --image-port 8334 --skip-docker-install > "$OUT/install.log" 2>&1 \
