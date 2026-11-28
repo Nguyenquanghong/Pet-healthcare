@@ -56,7 +56,10 @@ finish() {
   docker rm -f pet-load-gen >/dev/null 2>&1 || true
   echo "== stopping pet-load (volumes kept)"
   compose stop >/dev/null 2>&1 || true
-  if [ "$DEMO_RUNNING" -gt 0 ]; then echo "== starting the demo again"; demo start >/dev/null 2>&1 || echo "could not restart pet-demo: run deploy/vm/compose.sh start"; fi
+  if [ "$DEMO_RUNNING" -gt 0 ]; then
+    echo "== starting the demo again"
+    demo start >/dev/null 2>&1 || { echo "FAIL could not restart pet-demo: run deploy/vm/compose.sh start"; status=1; }
+  fi
   echo "results: $OUT"
   exit $status
 }
@@ -68,7 +71,7 @@ if [ "$DEMO_RUNNING" -gt 0 ]; then echo "== stopping the demo for the run"; demo
 # slots and hotel nights (capacity 2 per slot, 10 rooms per night) and would make the runs incomparable. Only the
 # load project's own volumes; the demo's are never touched.
 [ "$PROJECT" = pet-load ] || fail "refusing to reset project $PROJECT"
-if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pet-load)" ]; then
+if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pet-load)$(docker volume ls -q --filter label=com.docker.compose.project=pet-load)" ]; then
   echo "== resetting pet-load volumes (load data only)"
   # By project name from another directory, so an env file from an older version (missing a newer required
   # variable) cannot block the reset; install.sh below completes the env file.
@@ -81,12 +84,19 @@ bash deploy/vm/install.sh --public-url "$BASE" --image-port 8334 --skip-docker-i
 grep -E '^(ok|FAIL)' "$OUT/install.log"
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
 
+# Scenario knobs set in the caller's environment (TET_*, VAX_*) reach the generator container.
+scenario_env() { local v; for v in "$@"; do [ -n "${!v:-}" ] && printf '%s\n' -e "$v"; done; return 0; }
+# The verdict lines; a scenario whose verdict has a FAIL ends with exit 1. Checks marked "(the database enforces it)"
+# hold by a CHECK or a unique key whatever the application does; the others are what can catch an application bug.
+verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
+end_scenario() { if grep -q '^FAIL' "$1"; then echo "scenario FAILED"; exit 1; fi; echo "scenario PASS"; exit 0; }
+
 if [ "$SCENARIO" = tet ]; then
   TET_NIGHTS=${TET_NIGHTS:-2027-02-04,2027-02-05,2027-02-06}
   echo "== Tết hotel rush (nights $TET_NIGHTS)"
   docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
-    -e TET_NIGHTS="$TET_NIGHTS" ${TET_USERS:+-e TET_USERS} ${TET_BURST_SECONDS:+-e TET_BURST_SECONDS} \
+    -e TET_NIGHTS="$TET_NIGHTS" $(scenario_env TET_USERS TET_BURST_SECONDS TET_DOUBLE TET_RETRY TET_RELEASE TET_REFILL) \
     node:24-bookworm-slim node /load/tet-rush.mjs "$BASE" /out > "$OUT/tet.log" 2>&1 \
     || { tail -n 20 "$OUT/tet.log"; fail "tet-rush.mjs failed; see $OUT/tet.log"; }
   head -n 1 "$OUT/tet.log"
@@ -100,25 +110,31 @@ if [ "$SCENARIO" = tet ]; then
   NOT_FULL=$(q "SELECT count(*) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL) AND booked < capacity")
   DRIFT=$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.room_type = n.room_type AND b.status IN $ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")
   DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM hotel_bookings WHERE status IN $ACTIVE AND check_in = ANY($NIGHTS_SQL) GROUP BY pet_id HAVING count(*) > 1) x")
-  verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
+  BOOKED=$(q "SELECT coalesce(sum(booked), 0) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
+  CAPACITY=$(q "SELECT coalesce(sum(capacity), 0) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
   {
-    verdict "no room-night above capacity" "$OVER" 0
-    verdict "every Tết room-night sold out (3 room types x nights)" "$NOT_FULL" 0
-    verdict "room-night rows present" "$ROWS" "$(( 3 * $(tr ',' '\n' <<<"$TET_NIGHTS" | wc -l) ))"
-    verdict "trigger count equals active bookings" "$DRIFT" 0
-    verdict "no pet with two Tết stays (double-click, reload)" "$DUP" 0
-    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; print(("PASS" if s["server_errors"]==0 else "FAIL")+" no 5xx or transport error ("+str(s["server_errors"])+")"); print(("PASS" if r["refilled"]==r["cancelled"] else "FAIL")+" released rooms resold exactly ("+str(r["refilled"])+" of "+str(r["cancelled"])+")")' "$OUT/tet-summary.json"
+    verdict "no room-night above capacity (the database enforces it)" "$OVER" 0
+    verdict "trigger count equals active bookings (the database enforces it)" "$DRIFT" 0
+    verdict "no pet with two Tết stays (the database enforces it)" "$DUP" 0
+    verdict "room-night rows present (3 room types x nights)" "$ROWS" "$(( 3 * $(tr ',' '\n' <<<"$TET_NIGHTS" | wc -l) ))"
+    verdict "every Tết room-night sold out (demand far above supply)" "$NOT_FULL/$BOOKED" "0/$CAPACITY"
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; db=int(sys.argv[2])
+v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
+v(s["server_errors"]==0, "no 5xx or transport error (%d)" % s["server_errors"])
+v(s["accepted_wave1_total"]==db, "API answers agree with the database (201 x %d, booked %d)" % (s["accepted_wave1_total"], db))
+v(s["double_click"]["consistent"], "a double-click that got two 201 got one booking (%s)" % s["double_click"]["outcomes"])
+v(r["refilled"]==r["cancelled"], "released rooms resold exactly (%d of %d)" % (r["refilled"], r["cancelled"]))' "$OUT/tet-summary.json" "$BOOKED"
   } | tee "$OUT/tet-verdict.txt"
   cat "$OUT/tet-nights.txt"
-  exit 0
+  end_scenario "$OUT/tet-verdict.txt"
 fi
 
 if [ "$SCENARIO" = vaccine ]; then
-  VAX_DAY=${VAX_DAY:-2026-12-21}
+  VAX_DAY=${VAX_DAY:-$(TZ=Asia/Ho_Chi_Minh date -d '+21 days' +%F)}   # a day ahead, so the date stays bookable
   echo "== free rabies vaccination day $VAX_DAY (Clinic slots)"
   docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
-    -e VAX_DAY="$VAX_DAY" ${VAX_USERS:+-e VAX_USERS} ${VAX_BURST_SECONDS:+-e VAX_BURST_SECONDS} \
+    -e VAX_DAY="$VAX_DAY" $(scenario_env VAX_USERS VAX_BURST_SECONDS VAX_DOUBLE VAX_RETRY VAX_RELEASE VAX_REFILL) \
     node:24-bookworm-slim node /load/vaccine-rush.mjs "$BASE" /out > "$OUT/vaccine.log" 2>&1 \
     || { tail -n 20 "$OUT/vaccine.log"; fail "vaccine-rush.mjs failed; see $OUT/vaccine.log"; }
   head -n 1 "$OUT/vaccine.log"
@@ -133,15 +149,19 @@ if [ "$SCENARIO" = vaccine ]; then
   DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
   DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM appointments WHERE $ACTIVE AND appointment_date = DATE '$VAX_DAY' GROUP BY pet_id HAVING count(*) > 1) x")
   TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE $ON_DAY")
-  verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
   {
-    verdict "no slot above capacity" "$OVER" 0
+    verdict "no slot above capacity (the database enforces it)" "$OVER" 0
+    verdict "trigger count equals active appointments (the database enforces it)" "$DRIFT" 0
+    verdict "no pet booked twice that day (the database enforces it)" "$DUP" 0
     verdict "every slot of the day filled (19 slots x 2 = 38)" "$NOT_FULL/$ROWS/$TOTAL" "0/19/38"
-    verdict "trigger count equals active appointments" "$DRIFT" 0
-    verdict "no pet booked twice that day (double-click, reload)" "$DUP" 0
-    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; print(("PASS" if s["server_errors"]==0 else "FAIL")+" no 5xx or transport error ("+str(s["server_errors"])+")"); print(("PASS" if r["refilled"]==r["cancelled"] else "FAIL")+" released places rebooked exactly ("+str(r["refilled"])+" of "+str(r["cancelled"])+")"); print(("PASS" if s["accepted_wave1_total"]==38 else "FAIL")+" API answers agree with the database (201 x "+str(s["accepted_wave1_total"])+", want 38)")' "$OUT/vaccine-summary.json"
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; db=int(sys.argv[2])
+v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
+v(s["server_errors"]==0, "no 5xx or transport error (%d)" % s["server_errors"])
+v(s["accepted_wave1_total"]==db, "API answers agree with the database (201 x %d, booked %d)" % (s["accepted_wave1_total"], db))
+v(s["double_click"]["consistent"], "a double-click that got two 201 got one appointment (%s)" % s["double_click"]["outcomes"])
+v(r["refilled"]==r["cancelled"], "released places rebooked exactly (%d of %d)" % (r["refilled"], r["cancelled"]))' "$OUT/vaccine-summary.json" "$TOTAL"
   } | tee "$OUT/vaccine-verdict.txt"
-  exit 0
+  end_scenario "$OUT/vaccine-verdict.txt"
 fi
 
 echo "== fixture: $USERS owners through the API"

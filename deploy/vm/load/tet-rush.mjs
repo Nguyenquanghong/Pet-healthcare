@@ -64,8 +64,11 @@ await Promise.all(owners.map(async o => {
   const key = randomUUID();
   if (o.i < DOUBLE) {
     const [a, b] = await Promise.all([book(o, 'wave1', key), book(o, 'wave1-double', key)]);
-    o.first = a;
-    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), sameBooking: !!a.json?.booking && a.json?.booking?.id === b.json?.booking?.id });
+    // Whichever of the two got the room counts as the owner's answer.
+    o.first = a.status === 201 ? a : b.status === 201 ? b : a;
+    const ida = a.json?.booking?.id, idb = b.json?.booking?.id;
+    // Two successes must be the same booking (a replay), with an id: never two rooms for one click.
+    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: a.status === 201 && b.status === 201 ? !!ida && ida === idb : true });
   } else {
     o.first = await book(o, 'wave1', key);
     if (o.i < DOUBLE + RETRY) { const again = await book(o, 'wave1-retry', randomUUID()); retryOut.push(`${o.first.status}->${again.status}`); }
@@ -96,8 +99,8 @@ const tally = xs => xs.reduce((m, x) => ((m[x] = (m[x] ?? 0) + 1), m), {});
 const summary = {
   run, users: USERS, nights: NIGHTS, burst_seconds: BURST, wave1_seconds: Math.round(wave1Seconds * 10) / 10,
   wave1_rps: Math.round(calls.filter(c => c.phase.startsWith('wave1')).length / wave1Seconds),
-  phases, accepted_wave1: accepted,
-  double_click: { owners: doubleOut.length, outcomes: tally(doubleOut.map(d => d.statuses)), same_booking_when_both_ok: doubleOut.filter(d => d.statuses === '201+201' || d.statuses === '200+201').every(d => d.sameBooking) },
+  phases, accepted_wave1_total: Object.values(accepted).reduce((a, b) => a + b, 0), accepted_wave1: accepted,
+  double_click: { owners: doubleOut.length, outcomes: tally(doubleOut.map(d => d.statuses)), consistent: doubleOut.every(d => d.consistent) },
   reload_retry: { owners: retryOut.length, outcomes: tally(retryOut) },
   release: { cancelled: winners.length, refill_attempts: refused.length, refilled },
   server_errors: calls.filter(c => c.status >= 500 || c.status === 0).length,

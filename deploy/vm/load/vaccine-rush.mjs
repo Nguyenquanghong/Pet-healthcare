@@ -59,7 +59,8 @@ await Promise.all(owners.map(async o => {
     const [a, b] = await Promise.all([book(o, 'wave1', key), book(o, 'wave1-double', key)]);
     o.first = a.status === 201 ? a : b.status === 201 ? b : a;
     const ida = a.json?.appointment?.id, idb = b.json?.appointment?.id;
-    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), sameAppointment: !ida || !idb || ida === idb });
+    // Two successes must be the same appointment (a replay), with an id: never two places for one click.
+    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: a.status === 201 && b.status === 201 ? !!ida && ida === idb : true });
   } else {
     o.first = await book(o, 'wave1', key);
     if (o.i < DOUBLE + RETRY) { const again = await book(o, 'wave1-retry', randomUUID()); retryOut.push(`${o.first.status}->${again.status}`); }
@@ -89,7 +90,7 @@ const summary = {
   wave1_rps: Math.round(calls.filter(c => c.phase.startsWith('wave1')).length / wave1Seconds),
   phases: Object.fromEntries(Object.entries(byPhase).map(([k, v]) => [k, { requests: v.n, status: v.status, p50_ms: pct(v.ms, .5), p95_ms: pct(v.ms, .95), p99_ms: pct(v.ms, .99), max_ms: pct(v.ms, 1) }])),
   accepted_wave1_total: Object.values(accepted).reduce((a, b) => a + b, 0), accepted_wave1: accepted,
-  double_click: { owners: doubleOut.length, outcomes: tally(doubleOut.map(d => d.statuses)), same_appointment: doubleOut.every(d => d.sameAppointment) },
+  double_click: { owners: doubleOut.length, outcomes: tally(doubleOut.map(d => d.statuses)), consistent: doubleOut.every(d => d.consistent) },
   reload_retry: { owners: retryOut.length, outcomes: tally(retryOut) },
   release: { cancelled: winners.length, refill_attempts: refused.length, refilled },
   server_errors: calls.filter(c => c.status >= 500 || c.status === 0).length,

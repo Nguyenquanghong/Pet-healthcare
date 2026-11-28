@@ -110,7 +110,8 @@ def main(root):
     print(f"{'users':>6} {'rps':>7} {'p50':>6} {'p95':>6} {'p99':>6} {'err%':>6} {'srvCPU%':>8} {'genCPU%':>8}  top containers (cores)")
     for x in report:
         tops = ', '.join(f"{k.replace('pet-load-', '').rsplit('-', 1)[0]} {v}" for k, v in x['container_cpu_cores_top'][:4])
-        print(f"{x['users']:>6} {x['rps']:>7} {x['p50_ms']:>6.0f} {x['p95_ms']:>6.0f} {x['p99_ms']:>6.0f} {x['error_pct']:>6} {x['server_cpu_busy_pct']:>8} {x['generator_cpu_busy_pct']:>8}  {tops}")
+        ms = lambda v: f"{v:>6.0f}" if v is not None else f"{'-':>6}"   # a stage with no measured request
+        print(f"{x['users']:>6} {x['rps']:>7} {ms(x['p50_ms'])} {ms(x['p95_ms'])} {ms(x['p99_ms'])} {str(x['error_pct']):>6} {str(x['server_cpu_busy_pct']):>8} {str(x['generator_cpu_busy_pct']):>8}  {tops}")
         if x['errors_by_op']:
             print(f"{'':>6} errors: {x['errors_by_op']} status: {x['status']}")
 
