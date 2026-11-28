@@ -96,7 +96,8 @@ chmod 600 "$ENV_FILE"
 env_set FRONTEND_PORT "$FRONTEND_PORT"
 env_set CORS_ORIGIN "$PUBLIC_URL"
 env_set BLOB_PUBLIC_PORT "$IMAGE_PORT"
-env_set BLOB_PUBLIC_ENDPOINT "${TLS:+https}${TLS:-http}://$PUBLIC_HOST:$IMAGE_PORT"
+SCHEME=http; [ -n "$TLS" ] && SCHEME=https
+env_set BLOB_PUBLIC_ENDPOINT "$SCHEME://$PUBLIC_HOST:$IMAGE_PORT"
 env_set VNPAY_RETURN_URL "$PUBLIC_URL/owner/billing"
 env_set TLS_DOMAIN "${TLS:+$PUBLIC_HOST}"   # empty in HTTP mode, so lib.sh drops the HTTPS overlay
 

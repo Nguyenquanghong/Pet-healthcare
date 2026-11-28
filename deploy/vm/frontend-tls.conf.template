@@ -19,7 +19,8 @@ server {
 
     location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
     location = /.well-known/nginx-ready { return 204; }
-    location / { return 301 https://$host$request_uri; }
+    # To the certificate's name, not $host: a visitor who typed the bare IP would otherwise land on a name mismatch.
+    location / { return 301 https://${TLS_DOMAIN}$request_uri; }
 }
 
 # Port 443: the gateway (Core only, as in frontend.conf.template) and the web app.

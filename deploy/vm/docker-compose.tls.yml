@@ -3,6 +3,8 @@
 # self-signed placeholder first, then Let's Encrypt through the webroot /etc/pet-tls/acme).
 services:
   frontend:
+    environment:
+      TLS_DOMAIN: ${TLS_DOMAIN:?Run deploy/vm/install.sh --public-url https://...}
     ports: !override
       - "${FRONTEND_BIND:-0.0.0.0}:80:8080"
       - "${FRONTEND_BIND:-0.0.0.0}:443:8443"
