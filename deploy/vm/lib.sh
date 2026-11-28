@@ -30,3 +30,18 @@ in_repo_root() {
   [ -f docker-compose.yml ] && [ -f docker-compose.phase2.yml ] && [ -f deploy/vm/docker-compose.vm.yml ] \
     || fail "run from the repository root (the folder with docker-compose.yml)."
 }
+
+# HTTPS certificates live in a Docker volume owned by the frontend's container user (uid/gid 101), not on the host
+# filesystem: on the VM gid 101 is the host group lxd (user ubuntu is in it), so a host directory readable by gid 101
+# would hand the private key to that group. Only root (docker) and the container read the volume.
+TLS_VOLUME=pet-tls-certs
+# tls_install_volume <fullchain.pem> <privkey.pem>: copy (following symlinks) into the volume, key mode 600.
+tls_install_volume() {
+  docker volume create "$TLS_VOLUME" >/dev/null
+  docker run --rm -v "$TLS_VOLUME:/tls" \
+    -v "$(readlink -f "$1"):/src/fullchain.pem:ro" -v "$(readlink -f "$2"):/src/privkey.pem:ro" alpine:3.20 \
+    sh -c 'cp /src/fullchain.pem /tls/fullchain.pem.new && cp /src/privkey.pem /tls/privkey.pem.new \
+      && chown 101:101 /tls/*.new && chmod 644 /tls/fullchain.pem.new && chmod 600 /tls/privkey.pem.new \
+      && mv /tls/fullchain.pem.new /tls/fullchain.pem && mv /tls/privkey.pem.new /tls/privkey.pem'
+}
+tls_volume_has_cert() { docker run --rm -v "$TLS_VOLUME:/tls:ro" alpine:3.20 test -s /tls/fullchain.pem 2>/dev/null; }

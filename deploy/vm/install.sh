@@ -103,17 +103,21 @@ env_set TLS_DOMAIN "${TLS:+$PUBLIC_HOST}"   # empty in HTTP mode, so lib.sh drop
 
 TLS_DIR=/etc/pet-tls
 if [ -n "$TLS" ]; then
-  [ "$(id -u)" = 0 ] || fail "run with sudo for HTTPS (certificates live in $TLS_DIR)."
-  mkdir -p "$TLS_DIR/live" "$TLS_DIR/acme"
+  [ "$(id -u)" = 0 ] || fail "run with sudo for HTTPS (certificates are root's and the container's only)."
+  mkdir -p "$TLS_DIR/acme"   # ACME challenge files only (public by design)
   chmod 755 "$TLS_DIR" "$TLS_DIR/acme"
-  chmod 750 "$TLS_DIR/live"
-  chgrp 101 "$TLS_DIR/live"   # nginx-unprivileged runs as uid/gid 101
-  if [ ! -s "$TLS_DIR/live/fullchain.pem" ]; then
+  # An older version kept the key in $TLS_DIR/live, readable by host gid 101 (lxd on Ubuntu): remove it.
+  rm -rf "$TLS_DIR/live"
+  if ! tls_volume_has_cert; then
     echo "== placeholder self-signed certificate (replaced by Let's Encrypt below)"
+    TMP=$(mktemp -d)
     openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$PUBLIC_HOST" \
-      -keyout "$TLS_DIR/live/privkey.pem" -out "$TLS_DIR/live/fullchain.pem" 2>/dev/null
+      -keyout "$TMP/privkey.pem" -out "$TMP/fullchain.pem" 2>/dev/null
+    tls_install_volume "$TMP/fullchain.pem" "$TMP/privkey.pem"
+    rm -rf "$TMP"
   fi
-  chgrp 101 "$TLS_DIR/live/privkey.pem"; chmod 640 "$TLS_DIR/live/privkey.pem"; chmod 644 "$TLS_DIR/live/fullchain.pem"
+else
+  rm -f /etc/cron.d/pet-healthcare-tls 2>/dev/null || true   # back to HTTP: no renewal
 fi
 
 # RSA keys and per-channel credentials; adds only what is missing, never rotates.
@@ -144,20 +148,13 @@ echo "== building and starting project $PROJECT (first build takes several minut
 compose up --build -d --wait --wait-timeout 900
 
 if [ -n "$TLS" ]; then
-  # Let's Encrypt over HTTP-01 (webroot served by the frontend on port 80). Renews only when under 30 days are
-  # left, so a rerun of this script is also the renewal. No e-mail is sent to Let's Encrypt.
+  # Let's Encrypt over HTTP-01 (webroot served by the frontend on port 80), then a daily renewal check (certbot only
+  # renews when under 30 days are left). A failure keeps the placeholder, and the certificate checks below fail.
   echo "== Let's Encrypt certificate for $PUBLIC_HOST"
-  if docker run --rm -v /etc/letsencrypt:/etc/letsencrypt -v "$TLS_DIR/acme:/var/www/acme" certbot/certbot:v2.11.0 \
-       certonly --webroot -w /var/www/acme -d "$PUBLIC_HOST" --agree-tos --register-unsafely-without-email \
-       --non-interactive --keep-until-expiring > /tmp/pet-certbot.log 2>&1; then
-    install -m 644 "/etc/letsencrypt/live/$PUBLIC_HOST/fullchain.pem" "$TLS_DIR/live/fullchain.pem"
-    install -m 640 -g 101 "/etc/letsencrypt/live/$PUBLIC_HOST/privkey.pem" "$TLS_DIR/live/privkey.pem"
-    compose exec -T frontend nginx -s reload
-    sleep 2
-  else
-    tail -n 15 /tmp/pet-certbot.log
-    echo "WARN Let's Encrypt failed (port 80 reachable from the Internet? DNS of $PUBLIC_HOST?); the self-signed placeholder stays"
-  fi
+  bash deploy/vm/tls-renew.sh || echo "WARN Let's Encrypt failed; the self-signed placeholder stays"
+  sleep 2
+  printf '43 3 * * * root cd %s && bash deploy/vm/tls-renew.sh >> /var/log/pet-tls.log 2>&1\n' "$PWD" > /etc/cron.d/pet-healthcare-tls
+  chmod 644 /etc/cron.d/pet-healthcare-tls
 fi
 
 # ---- 4. checks ------------------------------------------------------------------------------------------------------
@@ -177,7 +174,7 @@ check() {
   got=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 ${RESOLVE[@]+"${RESOLVE[@]}"} "$url" || true)
   [ "$got" = "$want" ] && echo "ok   $url -> $got" || { echo "FAIL $url -> $got (want $want)"; FAILED=1; }
 }
-[ -n "$TLS" ] && check 301 "http://127.0.0.1/"   # plain HTTP only redirects
+[ -n "$TLS" ] && check 302 "http://127.0.0.1/"   # plain HTTP only redirects
 check 200 "$BASE/"
 check 200 "$BASE/api/health"
 check 404 "$BASE/health/ready"

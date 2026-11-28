@@ -1,6 +1,7 @@
 # HTTPS overlay of the VM demo, added by deploy/vm/lib.sh when the env file has TLS_DOMAIN (install.sh
-# --public-url https://<domain>). Certificates live on the host in /etc/pet-tls (install.sh writes them: a
-# self-signed placeholder first, then Let's Encrypt through the webroot /etc/pet-tls/acme).
+# --public-url https://<domain>). The certificate and key live in the Docker volume pet-tls-certs, readable by the
+# container user only (install.sh puts a self-signed placeholder there, tls-renew.sh the Let's Encrypt certificate,
+# obtained through the webroot /etc/pet-tls/acme and renewed by a daily cron).
 services:
   frontend:
     environment:
@@ -11,7 +12,11 @@ services:
       - "${FRONTEND_BIND:-0.0.0.0}:${BLOB_PUBLIC_PORT:?Run deploy/vm/install.sh}:8333"
     volumes: !override
       - ./deploy/vm/frontend-tls.conf.template:/etc/nginx/templates/default.conf.template:ro
-      - /etc/pet-tls/live:/etc/pet-tls:ro
+      - pet-tls-certs:/etc/pet-tls:ro   # install.sh / tls-renew.sh fill it (owned by the container user)
       - /etc/pet-tls/acme:/var/www/acme:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/.well-known/nginx-ready"]
+
+volumes:
+  pet-tls-certs:
+    external: true

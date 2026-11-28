@@ -3,6 +3,13 @@
 # address for the per-client limits. Plain HTTP only serves the ACME challenge (Let's Encrypt, webroot) and
 # redirects. Over plain HTTP the page is not a secure context (crypto.randomUUID is missing there, 0eb5ba2), and
 # passwords, tokens and presigned image URLs travel in clear.
+# The bucket, by Docker DNS re-read like core_api, so a recreated blob container with a new address is followed.
+upstream blob_s3 {
+    zone blob_s3 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server blob:8333 resolve;
+}
+
 upstream core_api {
     zone core_api 64k;
     resolver 127.0.0.11 valid=10s ipv6=off;
@@ -20,7 +27,8 @@ server {
     location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }
     location = /.well-known/nginx-ready { return 204; }
     # To the certificate's name, not $host: a visitor who typed the bare IP would otherwise land on a name mismatch.
-    location / { return 301 https://${TLS_DOMAIN}$request_uri; }
+    # 302, not 301: a browser would cache a permanent redirect, and going back to HTTP is a supported step.
+    location / { return 302 https://${TLS_DOMAIN}$request_uri; }
 }
 
 # Port 443: the gateway (Core only, as in frontend.conf.template) and the web app.
@@ -44,6 +52,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_pass http://core_api;
+        # One attempt: with two Core instances nginx would otherwise replay a PUT or DELETE on the other one after an
+        # error or timeout (POST and PATCH are never replayed). Clients retry with their Idempotency-Key instead.
+        proxy_next_upstream off;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -77,7 +88,7 @@ server {
 
     location ^~ /medical-images/ {
         limit_except GET { deny all; }
-        proxy_pass http://blob:8333;
+        proxy_pass http://blob_s3;
         proxy_set_header Host $http_host;
         proxy_set_header Authorization "";
         proxy_set_header X-Forwarded-For "";

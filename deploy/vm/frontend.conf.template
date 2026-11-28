@@ -5,6 +5,13 @@
 # 'connect() failed (99: Address not available)' (load test on the VM, 800 users, 28/11/2026).
 # The VM runs CORE_API_REPLICAS Core instances (docker-compose.vm.yml). `resolve` re-reads Docker's DNS (127.0.0.11),
 # so a replica that restarts with a new address, or a changed replica count after `up`, is followed without a reload.
+# The bucket, by Docker DNS re-read like core_api, so a recreated blob container with a new address is followed.
+upstream blob_s3 {
+    zone blob_s3 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server blob:8333 resolve;
+}
+
 upstream core_api {
     zone core_api 64k;
     resolver 127.0.0.11 valid=10s ipv6=off;
@@ -30,6 +37,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_pass http://core_api;
+        # One attempt: with two Core instances nginx would otherwise replay a PUT or DELETE on the other one after an
+        # error or timeout (POST and PATCH are never replayed). Clients retry with their Idempotency-Key instead.
+        proxy_next_upstream off;
         proxy_set_header Host $http_host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -61,7 +71,7 @@ server {
 
     location ^~ /medical-images/ {
         limit_except GET { deny all; }
-        proxy_pass http://blob:8333;
+        proxy_pass http://blob_s3;
         proxy_set_header Host $http_host;
         proxy_set_header Authorization "";
         proxy_set_header X-Forwarded-For "";
