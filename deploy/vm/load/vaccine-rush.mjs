@@ -59,8 +59,8 @@ await Promise.all(owners.map(async o => {
     const [a, b] = await Promise.all([book(o, 'wave1', key), book(o, 'wave1-double', key)]);
     o.first = a.status === 201 ? a : b.status === 201 ? b : a;
     const ida = a.json?.appointment?.id, idb = b.json?.appointment?.id;
-    // Two successes must be the same appointment (a replay), with an id: never two places for one click.
-    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: a.status === 201 && b.status === 201 ? !!ida && ida === idb : true });
+    // Two successes (201, or 200 for a replay) must be the same appointment (a replay), with an id: never two places for one click.
+    doubleOut.push({ statuses: [a.status, b.status].sort().join('+'), consistent: [200, 201].includes(a.status) && [200, 201].includes(b.status) ? !!ida && ida === idb : true });
   } else {
     o.first = await book(o, 'wave1', key);
     if (o.i < DOUBLE + RETRY) { const again = await book(o, 'wave1-retry', randomUUID()); retryOut.push(`${o.first.status}->${again.status}`); }

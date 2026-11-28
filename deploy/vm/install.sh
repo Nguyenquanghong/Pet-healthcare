@@ -11,11 +11,14 @@ cd "$(dirname "$0")/../.."
 PUBLIC_URL=
 INSTALL_DOCKER=1
 IMAGE_PORT=8333
+SIZE=
 usage() {
   cat <<'EOF'
-Usage: sudo bash deploy/vm/install.sh --public-url http://HOST[:PORT] [--image-port 8333] [--skip-docker-install]
-  --public-url   origin browsers use (the VM's public IP or DNS name), http only, no path
+Usage: sudo bash deploy/vm/install.sh --public-url http://HOST[:PORT] [--size small|peak] [--image-port 8333] [--skip-docker-install]
+  --public-url   origin browsers use: http://<IP or name>[:port], or https://<DNS name> (Let's Encrypt), no path
   --image-port   public port of the medical-image endpoint (presigned URLs), default 8333
+  --size         small: 1 Core + 1 Clinic instance (most of the year, small VM); peak: 2 + 2 (Tết, a vaccination
+                 drive, an outbreak; a bigger VM). Omitted: keep what the env file has (2 + 2 on a new one).
   --skip-docker-install   fail instead of installing Docker Engine when it is missing
 Environment: PROJECT (default pet-demo), ENV_FILE (default .env.docker); for a new env file also
 CORE_DB_PORT (default 5432, loopback only) and PET_NET_PREFIX (default 10.231.240).
@@ -25,6 +28,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --public-url) PUBLIC_URL=${2:-}; shift 2 ;;
     --image-port) IMAGE_PORT=${2:-}; shift 2 ;;
+    --size) SIZE=${2:-}; shift 2 ;;
     --skip-docker-install) INSTALL_DOCKER=0; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; fail "unknown argument: $1" ;;
@@ -100,6 +104,14 @@ SCHEME=http; [ -n "$TLS" ] && SCHEME=https
 env_set BLOB_PUBLIC_ENDPOINT "$SCHEME://$PUBLIC_HOST:$IMAGE_PORT"
 env_set VNPAY_RETURN_URL "$PUBLIC_URL/owner/billing"
 env_set TLS_DOMAIN "${TLS:+$PUBLIC_HOST}"   # empty in HTTP mode, so lib.sh drops the HTTPS overlay
+# Seasonal sizing: the same system and data, only the number of instances changes (the VM size is changed on the
+# cloud console). Measured on the VM (ADR-P16): 1 + 1 is far above a clinic's normal load; 2 + 2 is the Tết setup.
+case "$SIZE" in
+  small) env_set CORE_API_REPLICAS 1; env_set CLINIC_API_REPLICAS 1 ;;
+  peak) env_set CORE_API_REPLICAS 2; env_set CLINIC_API_REPLICAS 2 ;;
+  '') ;;
+  *) fail "--size must be small or peak" ;;
+esac
 
 TLS_DIR=/etc/pet-tls
 if [ -n "$TLS" ]; then
@@ -153,7 +165,11 @@ if [ -n "$TLS" ]; then
   echo "== Let's Encrypt certificate for $PUBLIC_HOST"
   bash deploy/vm/tls-renew.sh || echo "WARN Let's Encrypt failed; the self-signed placeholder stays"
   sleep 2
-  printf '43 3 * * * root cd %s && bash deploy/vm/tls-renew.sh >> /var/log/pet-tls.log 2>&1\n' "$PWD" > /etc/cron.d/pet-healthcare-tls
+  # The same project and env file as this run (they may differ from the defaults), the path quoted, a full PATH
+  # (cron's own lacks /snap/bin, where Docker may live).
+  { echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+    printf "43 3 * * * root cd '%s' && PROJECT='%s' ENV_FILE='%s' bash deploy/vm/tls-renew.sh >> /var/log/pet-tls.log 2>&1\n" \
+      "$PWD" "$PROJECT" "$ENV_FILE"; } > /etc/cron.d/pet-healthcare-tls
   chmod 644 /etc/cron.d/pet-healthcare-tls
 fi
 

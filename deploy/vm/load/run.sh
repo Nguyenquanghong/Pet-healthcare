@@ -16,9 +16,13 @@ STAGES=50,100,200,400,800
 STAGE_SECONDS=180
 SPAWN_RATE=20
 SCENARIO=steps
+SIZE=peak
+SERVER_CPUS_ARG=
 while [ $# -gt 0 ]; do
   case "$1" in
     --scenario) SCENARIO=${2:-}; shift 2 ;;
+    --size) SIZE=${2:-}; shift 2 ;;
+    --server-cpus) SERVER_CPUS_ARG=${2:-}; shift 2 ;;
     --stages) STAGES=${2:-}; shift 2 ;;
     --stage-seconds) STAGE_SECONDS=${2:-}; shift 2 ;;
     --spawn-rate) SPAWN_RATE=${2:-}; shift 2 ;;
@@ -40,6 +44,13 @@ NCPU=$(nproc)
 # One generator process (CPU 0) below 16 vCPU; two (CPUs 0-1) from 16 on, where one core would cap the load first.
 if [ "$NCPU" -ge 16 ]; then GEN_PROCS=2; GEN_CPUS=0-1; SERVER_CPUS="2-$((NCPU - 1))"; else GEN_PROCS=1; GEN_CPUS=0; SERVER_CPUS="1-$((NCPU - 1))"; fi
 GEN_PROCS=${LOAD_GEN_PROCS:-$GEN_PROCS}   # override, e.g. to try the multi-process path on a smaller VM
+# --server-cpus 1-4: pin the stack to these CPUs only, to measure a smaller VM on this one (CPU only: memory, disk and
+# network stay this machine's). The generator keeps its own CPUs.
+if [ -n "$SERVER_CPUS_ARG" ]; then
+  [[ "$SERVER_CPUS_ARG" =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] || fail "--server-cpus like 1-4"
+  SERVER_CPUS=$SERVER_CPUS_ARG
+fi
+[[ "$SIZE" =~ ^(small|peak)$ ]] || fail "--size small|peak"
 BASE=http://127.0.0.1:8080
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 OUT=$PWD/.vm-private/load/$STAMP
@@ -79,7 +90,7 @@ if [ -n "$(docker ps -aq --filter label=com.docker.compose.project=pet-load)$(do
 fi
 
 echo "== pet-load stack"
-bash deploy/vm/install.sh --public-url "$BASE" --image-port 8334 --skip-docker-install > "$OUT/install.log" 2>&1 \
+bash deploy/vm/install.sh --public-url "$BASE" --size "$SIZE" --image-port 8334 --skip-docker-install > "$OUT/install.log" 2>&1 \
   || { tail -n 30 "$OUT/install.log"; fail "pet-load did not start; see $OUT/install.log"; }
 grep -E '^(ok|FAIL)' "$OUT/install.log"
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
@@ -176,7 +187,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,
- "generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
+ "size":"$SIZE","generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
  "workload":"PCN mix with bridge booking grid (deploy/vm/load/locustfile.py)","limits":"per-IP and per-QR limits raised (docker-compose.load.yml); per-account limits default"}

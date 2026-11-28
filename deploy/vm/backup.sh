@@ -18,8 +18,10 @@ KEEP=${KEEP:-48}
 [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || fail "KEEP must be a whole number >= 1 (got '$KEEP')."
 
 if [ "${1:-}" = --install-cron ]; then
-  printf '17 * * * * root cd %s && BACKUP_DIR=%s KEEP=%s bash deploy/vm/backup.sh >> /var/log/pet-backup.log 2>&1\n' \
-    "$PWD" "$BACKUP_DIR" "$KEEP" > /etc/cron.d/pet-healthcare-backup
+  # The same project and env file as this run, the path quoted, a full PATH (cron's lacks /snap/bin).
+  { echo "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin"
+    printf "17 * * * * root cd '%s' && PROJECT='%s' ENV_FILE='%s' BACKUP_DIR='%s' KEEP='%s' bash deploy/vm/backup.sh >> /var/log/pet-backup.log 2>&1\n" \
+      "$PWD" "$PROJECT" "$ENV_FILE" "$BACKUP_DIR" "$KEEP"; } > /etc/cron.d/pet-healthcare-backup
   chmod 644 /etc/cron.d/pet-healthcare-backup
   echo "hourly backup installed: /etc/cron.d/pet-healthcare-backup (log /var/log/pet-backup.log)"
   exit 0

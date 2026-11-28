@@ -61,7 +61,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,readdirSync,existsSync} from 'node:fs';
 import {resolve,dirname,relative,sep,posix} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {realIo,fixtureIo,routingFindings,analyze,nginxRoute,nginxLocations,locationName,listenPort,nginxTokens,stripJsComments,callArguments,fetchCalls,fetchUses,sweepFiles,exceptionDays} from './gateway-routing.mjs';
+import {ROUTING_PLACES,realIo,fixtureIo,routingFindings,analyze,nginxRoute,nginxLocations,locationName,listenPort,nginxTokens,stripJsComments,callArguments,fetchCalls,fetchUses,sweepFiles,exceptionDays} from './gateway-routing.mjs';
 import {callsIo,fixtureCallsIo,serviceCallFindings,serviceCallMetrics,callExceptionDays,unconfinedHttpCalls,routesIn,DECLARATION} from './service-calls.mjs';
 
 const root=resolve(import.meta.dirname,'../..');
@@ -186,9 +186,23 @@ rule('gateway-hides-internal-routes',()=>{
 });
 // The nginx places name their Core upstream `core_api` (keepalive, replicas), and gateway-routes-single-source maps
 // `http://core_api` to Core by name. This binds the name: every `server` of `upstream core_api` is Core's address.
-const CORE_UPSTREAM_FILES=['frontend/nginx/default.conf.template','deploy/vm/frontend.conf.template','deploy/vm/frontend-tls.conf.template'];
+// The files: every nginx place of ROUTING_PLACES that is a whole file (not a template inside JS) and uses core_api,
+// so a new template is covered without editing this rule.
+const coreUpstreamFiles=()=>ROUTING_PLACES.filter(p=>p.kind==='nginx'&&!p.template).map(p=>p.file??p.id).filter(f=>read(f).includes('core_api'));
+// nginx comments: a # that starts a token, outside quotes, to the end of the line (as ngx_conf_read_token reads it).
+export const stripNginxComments=source=>source.split('\n').map(line=>{
+  let quote=null;
+  for(let i=0;i<line.length;i++){
+    const c=line[i];
+    if(quote){if(c==='\\')i++;else if(c===quote)quote=null;continue;}
+    if(c==='"'||c==="'")quote=c;
+    else if(c==='#'&&(i===0||/[\s;{}]/.test(line[i-1])))return line.slice(0,i);
+  }
+  return line;
+}).join('\n');
 // The body of each `upstream core_api { ... }`, braces counted, `${...}` of a template skipped as one token.
-const upstreamBodies=(source,name)=>{
+const upstreamBodies=(raw,name)=>{
+  const source=stripNginxComments(raw);
   const bodies=[];
   for(const m of source.matchAll(new RegExp('(?:^|[;}\\s])upstream\\s+'+name+'\\s*\\{','g'))){
     let i=m.index+m[0].length,depth=1;const start=i;
@@ -208,7 +222,9 @@ export const coreUpstreamProblems=source=>{
   return servers.filter(s=>s!=='api:${API_PORT}').map(s=>'upstream core_api points at '+s+', not api:${API_PORT}');
 };
 rule('gateway-upstream-is-core',()=>{
-  const found=CORE_UPSTREAM_FILES.flatMap(f=>coreUpstreamProblems(read(f)).map(p=>f+': '+p));
+  const files=coreUpstreamFiles();
+  assert.ok(files.length>=3,'expected the compose and the two VM templates among the nginx places, found '+files.join(', '));
+  const found=files.flatMap(f=>coreUpstreamProblems(read(f)).map(p=>f+': '+p));
   assert.deepEqual(found,[],'the gateway upstream named core_api must be Core');
   // negative fixtures
   const ok='upstream core_api {\n    zone core_api 64k;\n    server api:${API_PORT} resolve;\n    keepalive 32;\n}\nserver { listen 8080; }';
@@ -217,7 +233,13 @@ rule('gateway-upstream-is-core',()=>{
   assert.equal(coreUpstreamProblems(ok.replace('keepalive 32;','server clinic-api:5101;\n    keepalive 32;')).length,1,'a second, foreign server');
   assert.equal(coreUpstreamProblems(ok+'\nupstream core_api { server api:${API_PORT}; }').length,1,'two blocks');
   assert.equal(coreUpstreamProblems('server { listen 8080; }').length,1,'no block');
-  return CORE_UPSTREAM_FILES.length+' templates; 4 must-fail fixtures';
+  // comments: a closing brace in a comment must not end the block early and hide the next server ...
+  assert.equal(coreUpstreamProblems(ok.replace('server api:${API_PORT} resolve;','server api:${API_PORT} resolve; # }\n    server clinic-api:5101;')).length,1,'a server hidden behind a commented brace');
+  // ... and commented text is not configuration
+  for(const note of ['# see {','# server pool','# upstream core_api {','# server clinic-api:5101;'])
+    assert.deepEqual(coreUpstreamProblems(ok.replace('keepalive 32;','keepalive 32; '+note)),[],'comment read as configuration: '+note);
+  assert.deepEqual(coreUpstreamProblems(ok.replace('zone core_api 64k;','zone core_api 64k;\n    # server clinic-api:5101;')),[],'a commented-out server');
+  return files.length+' templates; 5 must-fail and 6 must-pass fixtures';
 });
 // P08 part A: the Core gateway forwards through serviceProxy (one Circuit Breaker
 // per downstream), never a hand-written fetch in the composition root.
