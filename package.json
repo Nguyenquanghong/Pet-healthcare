@@ -29,7 +29,7 @@
     "db:migrate": "npm run db:migrate -w backend",
     "db:seed": "npm run db:seed -w backend",
     "test:smoke": "npm run test:smoke -w backend",
-    "test": "npm run build && npm run test:unit -w backend && npm run test:architecture -w backend && npm run test:openapi -w backend && npm run phase2:test:runtime",
+    "test": "npm run build && npm run build -w @nipopeto/clinic && npm run build -w @nipopeto/notification && npm run test:unit -w backend && npm run test:architecture -w backend && npm run test:openapi -w backend && npm run phase2:test:runtime",
     "test:e2e": "playwright test",
     "phase2:build": "npm run build -w @nipopeto/runtime && npm run build -w @nipopeto/contracts && npm run build -w @nipopeto/messaging && npm run build -w backend && npm run build -w @nipopeto/clinic && npm run build -w @nipopeto/notification",
     "phase2:test:contracts": "npm run build -w @nipopeto/contracts && npm test -w @nipopeto/contracts",
