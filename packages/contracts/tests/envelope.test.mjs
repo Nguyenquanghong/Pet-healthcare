@@ -50,7 +50,7 @@ test('Clinic OpenAPI covers 21 public operations and 5 private billing operation
   const activity=spec.paths['/api/dashboard/clinic/activity'].get;
   assert.ok(activity.security[0].BearerAuth);
   for(const status of ['401','403','422','503'])assert.ok(activity.responses[status],status);
-  assert.deepEqual(activity.parameters.map(p=>p.name).sort(),['category','from','groupBy','to']);
+  assert.deepEqual(activity.parameters.map(p=>p.name).sort(),['branchId','category','from','groupBy','to']);// M1: + branchId (cache key includes it)
   for(const path of ['/api/appointments','/api/medical-records'])assert.ok(spec.paths[path].post.parameters.some(p=>p.name==='Idempotency-Key'&&p.required));
   assert.ok(spec.paths['/api/dashboard/clinic'].get.responses['503']);
 });

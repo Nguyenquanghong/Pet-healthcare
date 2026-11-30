@@ -1,5 +1,5 @@
 import { serviceOrigin, traceHeaders } from '@nipopeto/runtime';
-import type { BillingSourceSnapshot } from '@nipopeto/contracts';
+import { isBranchId, type BillingSourceSnapshot } from '@nipopeto/contracts';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import type { BillingOperationRecord, BillingRemote } from '../../application/ports/appointmentBilling.js';
@@ -56,6 +56,8 @@ export class ClinicBillingRemote implements BillingRemote {
       ) ||
       !/^\d{4}-\d\d-\d\d$/.test(s.date) ||
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(s.time) ||
+      // M1: optional; a snapshot stored before multi-branch (or of main) has none.
+      (s.branchId !== undefined && !isBranchId(s.branchId)) ||
       Object.keys(s).some(
         k =>
           ![
@@ -68,6 +70,7 @@ export class ClinicBillingRemote implements BillingRemote {
             'clinicName',
             'date',
             'time',
+            'branchId',
           ].includes(k),
       )
     )

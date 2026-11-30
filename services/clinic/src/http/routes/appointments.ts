@@ -40,7 +40,12 @@ export const appointmentRoutes = (useCases: UseCases): ClinicRoute[] => [
       res.json(
         await read(
           useCases.appointmentReads,
-          reader => reader.calendar(res.locals.actor, { month: req.query.month, category: req.query.category }),
+          reader =>
+            reader.calendar(res.locals.actor, {
+              month: req.query.month,
+              category: req.query.category,
+              branchId: req.query.branchId,
+            }),
           res,
         ),
       ),
@@ -49,6 +54,7 @@ export const appointmentRoutes = (useCases: UseCases): ClinicRoute[] => [
     method: 'get',
     path: '/appointments/availability',
     resource: 'none',
+    branch: 'query',
     handler: async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.json(await appointment(useCases, res).availability(res.locals.actor, req.query));
@@ -58,6 +64,7 @@ export const appointmentRoutes = (useCases: UseCases): ClinicRoute[] => [
     method: 'post',
     path: '/appointments',
     resource: 'none',
+    branch: 'body',
     handler: async (req, res) => {
       const result = await useCases.createOnce(
         res.locals.actor.sub,

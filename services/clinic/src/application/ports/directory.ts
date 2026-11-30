@@ -9,11 +9,15 @@ export type PetSnapshot = {
 };
 export type OwnerSnapshot = { id: string; fullName: string; directoryVersion: number; [key: string]: unknown };
 export type DoctorSnapshot = { id: string; fullName: string };
+// M1: Core's answer for a branch named in the request: the branch, or null when there is none. Absent when the
+// request named no branch. Core never refuses for a branch; Clinic answers 404 (null) or 409 (inactive) itself.
+export type BranchSnapshot = { id: string; name: string; isActive: boolean };
 export type DirectorySnapshot = {
   actor: Actor & { fullName: string };
   pets: PetSnapshot[];
   owners: OwnerSnapshot[];
   doctor?: DoctorSnapshot;
+  branch?: BranchSnapshot | null;
 };
 
 // Per-request directory view authorized by Core for the verified actor.

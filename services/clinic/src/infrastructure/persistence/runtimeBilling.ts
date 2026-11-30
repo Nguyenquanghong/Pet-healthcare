@@ -1,12 +1,16 @@
 import type { PrismaClient, Prisma } from '../../generated/client/index.js';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
-import type { BillingSourceSnapshot, CoreState } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, type BillingSourceSnapshot, type CoreState } from '@nipopeto/contracts';
 import type { ReservationBilling } from '../../application/ports/billing.js';
 
 function permitted(actor: Actor, ownerId: string) {
   if (actor.role === 'owner' && actor.sub !== ownerId) throw new BusinessError(404, 'Billing source not found.');
 }
+// M1: a snapshot names its branch only when it is not main, so a main snapshot is the one Core always accepted
+// (Core reads a missing branchId as main: BillingSourceSnapshot.branchId is optional).
+const branchOf = (a: { branchId: string }) => (a.branchId === DEFAULT_BRANCH_ID ? {} : { branchId: a.branchId });
+
 export class AppointmentBilling implements ReservationBilling {
   constructor(private readonly db: PrismaClient) {}
   async source(appointmentId: string, actor: Actor): Promise<BillingSourceSnapshot> {
@@ -24,6 +28,7 @@ export class AppointmentBilling implements ReservationBilling {
       clinicName: a.clinicName,
       date: a.appointmentDate.toISOString().slice(0, 10),
       time: a.appointmentTime,
+      ...branchOf(a),
     };
   }
   async prepare(
@@ -63,6 +68,7 @@ export class AppointmentBilling implements ReservationBilling {
         clinicName: a.clinicName,
         date: a.appointmentDate.toISOString().slice(0, 10),
         time: a.appointmentTime,
+        ...branchOf(a),
       };
       await tx.appointmentReservation.create({
         data: {

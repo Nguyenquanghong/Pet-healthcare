@@ -67,7 +67,7 @@ export class CoreDirectory {
   async request(
     actor: Actor,
     token: string,
-    ids: { petIds?: string[]; ownerIds?: string[]; doctorId?: string },
+    ids: { petIds?: string[]; ownerIds?: string[]; doctorId?: string; branchId?: string },
     lookup = false,
   ): Promise<DirectorySnapshot> {
     try {
@@ -140,6 +140,15 @@ export class CoreDirectory {
         )
           throw new Error();
         if (ids.doctorId && (value.doctor?.id !== ids.doctorId || typeof value.doctor.fullName !== 'string'))
+          throw new Error();
+        // M1: a named branch comes back as null or as that branch; anything else is a broken answer (503).
+        if (
+          ids.branchId !== undefined &&
+          value.branch !== null &&
+          (value.branch?.id !== ids.branchId ||
+            typeof value.branch.name !== 'string' ||
+            typeof value.branch.isActive !== 'boolean')
+        )
           throw new Error();
         return value;
       }, coreFailure);

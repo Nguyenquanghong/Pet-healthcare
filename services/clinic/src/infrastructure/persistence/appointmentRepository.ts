@@ -22,6 +22,9 @@ class Appointments implements AppointmentRepository {
   findPet(id: string) {
     return this.directory.pet(id);
   }
+  branch() {
+    return this.directory.snapshot.branch;
+  }
   find(id: string) {
     return this.db.appointment.findUnique({ where: { id } });
   }
@@ -45,9 +48,9 @@ class Appointments implements AppointmentRepository {
       fixedSlots: group.fixedSlots,
     };
   }
-  slotUsage(resourceGroup: string, from: Date, to: Date) {
+  slotUsage(resourceGroup: string, from: Date, to: Date, branchId: string) {
     return this.db.appointmentSlotUsage.findMany({
-      where: { resourceGroup, slotStart: { gte: from, lt: to } },
+      where: { branchId, resourceGroup, slotStart: { gte: from, lt: to } },
       select: { slotStart: true, booked: true, capacity: true },
     });
   }

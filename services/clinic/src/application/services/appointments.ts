@@ -1,5 +1,6 @@
 import { BookingLifecycleService, type LifecycleInput, type UndoInput } from './bookingLifecycle.js';
 import { BusinessError } from '../../domain/error.js';
+import { DEFAULT_BRANCH_ID } from '@nipopeto/contracts';
 import { authorize } from '../../domain/authorization.js';
 import { todayInVietnam } from '../../domain/validation.js';
 import { checkSlot, slotRange, slotTimes, vietnamInstant } from '../../domain/scheduling.js';
@@ -22,11 +23,13 @@ export type CreateAppointmentInput = {
   doctorId?: string;
   clinicName?: string;
   ownerNote?: string;
+  // M1: optional; absent books at main, as every client did before.
+  branchId?: unknown;
 };
 export type RescheduleInput = { date?: string; time?: string; ownerNote?: string | null; expectedRevision?: unknown };
 export type StatusInput = LifecycleInput;
 export type CancelInput = { ownerNote?: string; expectedRevision?: unknown };
-export type AvailabilityQuery = { type?: unknown; date?: unknown; doctorId?: unknown };
+export type AvailabilityQuery = { type?: unknown; date?: unknown; doctorId?: unknown; branchId?: unknown };
 
 const spaTypes = new Set<string>(['spa_bath', 'spa_grooming', 'spa_combo']);
 const datePattern = /^\d{4}-\d{2}-\d{2}$/;
@@ -52,11 +55,23 @@ export class AppointmentService {
     return this.deps.appointments.list(ownerId);
   }
 
+  // M1: the branch the request named, as Core answered for it in the same authorize call (scope.ts): Clinic decides
+  // here, so Core never answers 409 to the breaker. Main when the request names none.
+  private branchOf(named: unknown): { branchId: string; name?: string } {
+    if (named === undefined || named === null || named === '') return { branchId: DEFAULT_BRANCH_ID };
+    const branch = this.deps.appointments.branch();
+    if (branch === undefined) throw new BusinessError(503, 'Core directory unavailable. Retry the same request key.');
+    if (branch === null) throw new BusinessError(404, 'Không tìm thấy chi nhánh.');
+    if (!branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng tiếp nhận lịch hẹn.');
+    return { branchId: branch.id, name: branch.name };
+  }
+
   async create(actor: Actor, input: CreateAppointmentInput): Promise<AppointmentRecord> {
     const pet = await this.deps.appointments.findPet(String(input.petId || ''));
     if (!pet) throw new BusinessError(404, 'Pet not found.');
     if (actor.role === 'owner' && pet.ownerId !== actor.sub)
       throw new BusinessError(403, 'You cannot book for this pet.');
+    const branch = this.branchOf(input.branchId);
     const type = String(input.type || 'other');
     const date = String(input.date || '');
     const time = String(input.time || '');
@@ -77,18 +92,20 @@ export class AppointmentService {
         doctorId: input.doctorId || null,
         type: type as AppointmentType,
         serviceName,
-        clinicName: String(input.clinicName || 'Nippon Pet Care'),
+        // M1: a named branch names the clinic (never the 'Nippon Pet Care' default over the branch's own name).
+        clinicName: branch.name ?? String(input.clinicName || 'Nippon Pet Care'),
         appointmentDate: appointmentDate(date),
         appointmentTime: time,
         ownerNote: input.ownerNote?.trim() || null,
         createdBy: actor.role === 'owner' ? 'owner' : 'staff',
+        branchId: branch.branchId,
       });
       const serviceKind = spaTypes.has(type) ? 'spa booking' : 'appointment';
       await notifications.create({
         recipientRole: 'admin',
         type: 'appointment_created',
         title: spaTypes.has(type) ? 'New spa booking' : 'New appointment',
-        message: `${pet.name} has a new ${serviceKind} on ${date} at ${time}.`,
+        message: `${pet.name} has a new ${serviceKind} on ${date} at ${time}${branch.branchId !== DEFAULT_BRANCH_ID ? ` (${branch.name})` : ''}.`,
         actionUrl: '/admin/appointments',
         relatedPetId: pet.id,
         relatedAppointmentId: created.id,
@@ -139,11 +156,15 @@ export class AppointmentService {
     // A doctor's busy times are staff information.
     const doctorId = query.doctorId === undefined || query.doctorId === '' ? null : String(query.doctorId);
     if (doctorId) authorize(actor, 'booking.manage');
+    const { branchId } = this.branchOf(query.branchId);
     const policy = await this.deps.appointments.slotPolicy(type as AppointmentType);
     const from = vietnamInstant(date, '00:00'),
       to = new Date(from.getTime() + 86_400_000);
     const usage = new Map(
-      (await this.deps.appointments.slotUsage(policy.resourceGroup, from, to)).map(u => [u.slotStart.getTime(), u]),
+      (await this.deps.appointments.slotUsage(policy.resourceGroup, from, to, branchId)).map(u => [
+        u.slotStart.getTime(),
+        u,
+      ]),
     );
     const busy = new Set(
       doctorId ? (await this.deps.appointments.doctorSlots(doctorId, from, to)).map(s => s.getTime()) : [],

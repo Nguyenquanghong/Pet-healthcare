@@ -236,7 +236,7 @@ test('P10 scheduling: hours and slot grid, slot capacity under concurrency, pet 
   finally{await clinic.appointmentResourceGroup.update({where:{resourceGroup:'exam'},data:{capacity:1000}});}
   assert.deepEqual(raced.map(r=>r.status).sort(),[201,201,201,409,409,409,409,409,409,409]);
   assert.ok(raced.filter(r=>r.status===409).every(r=>r.body.code==='APPOINTMENT_SLOT_FULL'),JSON.stringify(raced.map(r=>r.body)));
-  const nine=new Date(day+'T09:00:00+07:00'),slot=await clinic.appointmentSlotUsage.findUniqueOrThrow({where:{resourceGroup_slotStart:{resourceGroup:'exam',slotStart:nine}}});
+  const nine=new Date(day+'T09:00:00+07:00'),slot=await clinic.appointmentSlotUsage.findUniqueOrThrow({where:{branchId_resourceGroup_slotStart:{branchId:'main',resourceGroup:'exam',slotStart:nine}}});
   assert.deepEqual([slot.booked,slot.capacity],[3,3]);
   // A writer that bypasses the service is refused by the same database rule.
   await assert.rejects(clinic.appointment.create({data:{petId:pets[10].id,ownerId:owner,type:'vaccination',serviceName:'P10 bypass',clinicName:'Fixture',appointmentDate:new Date(day+'T00:00:00Z'),appointmentTime:'09:00'}}),/APPOINTMENT_SLOT_FULL/);

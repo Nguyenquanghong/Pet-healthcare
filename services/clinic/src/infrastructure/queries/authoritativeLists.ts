@@ -7,6 +7,7 @@ import {
 } from '../../generated/client/index.js';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
+import { isBranchId } from '@nipopeto/contracts';
 import { calendarDate } from '../../domain/validation.js';
 import { appointmentDto, medicalRecordDto, medicalImageDto } from '../../application/serialize.js';
 import { UnconfiguredBlobStore, type BlobStore } from '../blob/blobStore.js';
@@ -33,7 +34,7 @@ export function query(resource: Resource, raw: Record<string, unknown>) {
   };
   const allowed =
     resource === 'appointments'
-      ? ['ownerId', 'petId', 'status', 'statusGroup', 'category', 'date', 'mode']
+      ? ['ownerId', 'petId', 'status', 'statusGroup', 'category', 'date', 'mode', 'branchId']
       : resource === 'medicalRecords'
         ? ['ownerId', 'petId']
         : ['petId'];
@@ -55,6 +56,8 @@ export function query(resource: Resource, raw: Record<string, unknown>) {
               : undefined;
     if (options && !options.includes(value)) throw new BusinessError(422, `Invalid ${k}.`);
     if (k === 'date') calendarDate(value, 'date');
+    // M1: a list filter only (never sent to Core: /appointments is deferred).
+    if (k === 'branchId' && !isBranchId(value)) throw new BusinessError(422, 'Invalid branchId.');
     result[k] = value;
   }
   return result;
@@ -114,6 +117,7 @@ function appointmentPlan({ q, scope, identity, bounds }: ListPlan, actor: Actor,
     ...scope,
     ...identity,
     ...(q.date ? { appointmentDate: new Date(`${q.date}T00:00:00Z`) } : {}),
+    ...(q.branchId ? { branchId: q.branchId as string } : {}),
     ...(q.category ? { type: q.category === 'spa' ? { in: [...spa] } : { notIn: [...spa] } } : {}),
     ...(q.mode === 'unbilled'
       ? { status: 'completed', reservations: { none: { state: { in: ['HELD', 'INVOICED'] } } } }

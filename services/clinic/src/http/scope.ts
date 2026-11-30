@@ -4,6 +4,7 @@ import type { Actor } from '../domain/auth.js';
 import { authorize, type Permission } from '../domain/authorization.js';
 import { BusinessError } from '../domain/error.js';
 import { objectInput } from '../domain/validation.js';
+import { isBranchId } from '@nipopeto/contracts';
 import {
   DeferredDirectory,
   RequestDirectory,
@@ -23,6 +24,10 @@ export type ClinicRoute = {
   deferred?: true; // a GET list that asks Core once after its query (ADR-P12)
   ignoreQueryPetId?: true; // the query petId is a filter of the activity read, not a pet to authorize
   trimBodyPetId?: true; // POST /medical-records trims a body petId before it goes to Core
+  // M1: where a branchId the route acts at is read (POST /appointments: the body; GET /appointments/availability: the
+  // query). Only these routes send a branchId to Core, and only when the request names one: a request without it asks
+  // Core exactly what it asked before (no 'main' is ever inserted).
+  branch?: 'body' | 'query';
   handler: express.RequestHandler;
 };
 
@@ -104,6 +109,11 @@ export function pep(route: ClinicRoute, { source, lookup }: ScopeDeps): express.
         add(pet);
       }
     }
+    const named =
+      route.branch === 'body' ? req.body?.branchId : route.branch === 'query' ? req.query.branchId : undefined;
+    if (named !== undefined && named !== null && named !== '' && !isBranchId(named))
+      throw new BusinessError(422, 'Invalid branchId.');
+    const branchId = named === undefined || named === null || named === '' ? undefined : (named as string);
     const token = req.headers.authorization!.slice(7);
     // Deferred authorization: these list GETs query first and ask Core once afterwards (authorizedRead). Every other route, and any state but a closed breaker, asks Core before touching the database.
     if (req.method === 'GET' && route.deferred && req.path === route.path && source!.breaker?.state === 'closed') {
@@ -116,6 +126,7 @@ export function pep(route: ClinicRoute, { source, lookup }: ScopeDeps): express.
     const snapshot = await source!.request(actor, token, {
       petIds: [...new Set(petIds)],
       ...(req.body?.doctorId ? { doctorId: req.body.doctorId } : {}),
+      ...(branchId ? { branchId } : {}),
     });
     res.locals.directory = new RequestDirectory(source!, actor, token, snapshot);
     next();

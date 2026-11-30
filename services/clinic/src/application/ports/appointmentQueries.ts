@@ -2,7 +2,7 @@ import type { Actor } from '../../domain/auth.js';
 import type { AppointmentRecord } from './appointments.js';
 import type { DirectoryLookup, DirectorySnapshot } from './directory.js';
 
-export type AppointmentCalendarQuery = { month: unknown; category?: unknown };
+export type AppointmentCalendarQuery = { month: unknown; category?: unknown; branchId?: unknown };
 export type AppointmentCalendarResult = Record<string, number>;
 
 export interface AppointmentCalendarQueries {

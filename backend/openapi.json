@@ -828,6 +828,16 @@
               "maxLength": 128
             },
             "description": "unbilled: eligible sources with no existing invoice."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1 multi-branch: only appointments of this branch; absent lists every branch."
           }
         ]
       },
@@ -860,6 +870,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
           },
           "409": {
             "description": "Slot, revision or request key conflict. P10 codes: APPOINTMENT_SLOT_FULL (no place left in a 30-minute slot of the visit), APPOINTMENT_PET_OVERLAP (the pet has another visit in that time), APPOINTMENT_DOCTOR_BUSY.",
@@ -4097,6 +4110,16 @@
               "maxLength": 200
             },
             "description": "Staff only."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: the branch whose slots are counted (main when absent); 404 unknown, 409 inactive."
           }
         ],
         "responses": {
@@ -4154,6 +4177,16 @@
               ]
             },
             "description": "Service group."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: count only this branch; absent counts every branch."
           }
         ],
         "responses": {
@@ -4588,6 +4621,16 @@
               ],
               "default": "all"
             }
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: count only this branch; absent counts every branch. Part of the cache key."
           }
         ],
         "responses": {
@@ -5694,6 +5737,11 @@
             "items": {
               "$ref": "#/components/schemas/BookingAction"
             }
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch of the appointment (immutable)."
           }
         },
         "required": [
@@ -6891,6 +6939,11 @@
           },
           "ownerNote": {
             "type": "string"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; main when absent. 404 unknown, 409 inactive (decided by Clinic). A named branch names the clinic."
           }
         },
         "required": [
@@ -8051,6 +8104,11 @@
           "time": {
             "type": "string",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; absent means main (snapshots stored before multi-branch, and main itself)."
           }
         }
       },

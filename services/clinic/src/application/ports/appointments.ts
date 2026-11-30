@@ -1,3 +1,4 @@
+import type { BranchSnapshot } from './directory.js';
 import type { Actor } from '../../domain/auth.js';
 import type { SlotPolicy } from '../../domain/scheduling.js';
 
@@ -41,6 +42,7 @@ export type AppointmentRecord = {
   ownerNote: string | null;
   internalNote: string | null;
   createdBy: string;
+  branchId: string;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -67,7 +69,10 @@ export interface AppointmentRepository {
     resourceGroup: string,
     from: Date,
     to: Date,
+    branchId: string,
   ): Promise<{ slotStart: Date; booked: number; capacity: number }[]>;
+  // M1: Core's answer for the branch the request named (scope.ts asked); undefined when it named none.
+  branch(): BranchSnapshot | null | undefined;
   doctorSlots(doctorId: string, from: Date, to: Date): Promise<Date[]>;
   create(data: {
     petId: string;
@@ -80,6 +85,7 @@ export interface AppointmentRepository {
     appointmentTime: string;
     ownerNote: string | null;
     createdBy: string;
+    branchId: string;
   }): Promise<AppointmentRecord>;
 }
 

@@ -1,4 +1,5 @@
 import { BusinessError } from '../../domain/error.js';
+import { DEFAULT_BRANCH_ID, isBranchId } from '@nipopeto/contracts';
 import { calendarDate, requiredText } from '../../domain/validation.js';
 import { medicalFields } from '../../application/services/medicalRecords.js';
 import { appointmentTypes } from '../../application/ports/appointments.js';
@@ -49,5 +50,13 @@ export function normalizeCreate(input: Record<string, unknown>, record: boolean)
   // remains replayable tomorrow. The use case checks Vietnam today on creation.
   for (const k of ['doctorId', 'clinicName', 'ownerNote'])
     if (value[k] !== null && typeof value[k] !== 'string') throw new BusinessError(422, `Invalid ${k}.`);
+  // M1: the branch is part of what the request asks (input.branchId || main), but only a branch other than main enters
+  // the hash, so a request stored before multi-branch replays unchanged and the same Idempotency-Key sent for another
+  // branch is a different request (409).
+  const branchId = input.branchId || DEFAULT_BRANCH_ID;
+  if (branchId !== DEFAULT_BRANCH_ID) {
+    if (!isBranchId(branchId)) throw new BusinessError(422, 'Invalid branchId.');
+    value.branchId = branchId;
+  }
   return value;
 }

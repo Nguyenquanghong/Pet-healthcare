@@ -102,6 +102,8 @@ export interface ApiSchemas {
     updatedAt: string;
     /** P01: the actions this viewer may try, from the booking lifecycle table and the viewer's permissions. Guards over linked data (medical record, invoice, care note) are not evaluated, so the server can still answer 409. */
     allowedActions: ApiSchemas["BookingAction"][];
+    /** M1: the branch of the appointment (immutable). */
+    branchId?: string;
   };
   MedicalRecord: {
     id: string;
@@ -371,6 +373,8 @@ export interface ApiSchemas {
     time: string;
     doctorId?: string;
     ownerNote?: string;
+    /** M1: optional; main when absent. 404 unknown, 409 inactive (decided by Clinic). A named branch names the clinic. */
+    branchId?: string;
   };
   StatusInput: {
     status: string;
@@ -625,6 +629,8 @@ export interface ApiSchemas {
     clinicName: string;
     date: string;
     time: string;
+    /** M1: optional; absent means main (snapshots stored before multi-branch, and main itself). */
+    branchId?: string;
   };
   BillingPending: {
     operationId: string;
