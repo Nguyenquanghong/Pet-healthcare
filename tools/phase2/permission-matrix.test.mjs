@@ -53,6 +53,8 @@ const core=[ // [permission, method, path, body?]
   ['directory.read','GET','/api/doctors'],
 ];
 const clinic=[
+  ['appointment.capacity.manage','PATCH','/api/appointments/capacity/exam',{capacity:2}],
+  ['booking.manage','GET','/api/appointments/capacity'],
   ['booking.manage','PATCH',`/api/appointments/${id}/status`,{status:'confirmed',expectedRevision:0}],
   ['booking.manage','POST',`/api/appointments/${id}/undo-status`,{reason:'fixture',expectedRevision:0}],
   ['booking.manage','POST',`/api/appointments/${id}/reminder`],

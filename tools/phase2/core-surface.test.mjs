@@ -345,7 +345,7 @@ const step = (inst, group, name, spec, options) => observe(inst, spec, options).
 
 // 1. sweep: every operation of backend/openapi.json, every configuration, without a token and as admin (status only).
 const OPERATIONS = Object.entries(OPENAPI.paths).flatMap(([path, methods]) => Object.keys(methods).filter(m => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(m => [m.toUpperCase(), path]));
-assert.equal(OPERATIONS.length, 78, 'backend/openapi.json declares 78 operations (M1: + GET/POST /api/branches, PATCH /api/branches/{id})');
+assert.equal(OPERATIONS.length, 80, 'backend/openapi.json declares 80 operations (M1: + GET/POST /api/branches, PATCH /api/branches/{id}; M2.1: + GET /api/appointments/capacity, PATCH /api/appointments/capacity/{resourceGroup})');
 const concrete = path => '/api' + path.replace('{roomType}', 'standard').replace('{token}', 'tok-1').replace(/\{[^}]+\}/g, 'x-1');
 async function sweep(inst) {
   for (const auth of ['none', 'admin']) for (const [method, path] of OPERATIONS) {
@@ -723,4 +723,4 @@ for (const [group, label] of Object.entries(GROUPS)) test(`${group}: ${label}`, 
   assert.deepEqual(Object.keys(golden).filter(name => name.startsWith(group + ' ') && !(name in observed)), [], 'cases in the golden file that no longer run');
 });
 test('the golden file holds exactly the cases that ran', () => assert.deepEqual(Object.keys(golden).sort(), Object.keys(observed).sort()));
-test('the sweep covers 78 operations in 3 configurations without a token and as admin', () => assert.equal(Object.keys(observed).filter(name => groupOf[name] === 'sweep').length, 78 * 3 * 2));
+test('the sweep covers 80 operations in 3 configurations without a token and as admin', () => assert.equal(Object.keys(observed).filter(name => groupOf[name] === 'sweep').length, 80 * 3 * 2));

@@ -57,13 +57,43 @@ export class AppointmentService {
 
   // M1: the branch the request named, as Core answered for it in the same authorize call (scope.ts): Clinic decides
   // here, so Core never answers 409 to the breaker. Main when the request names none.
-  private branchOf(named: unknown): { branchId: string; name?: string } {
+  // M2.1: an inactive branch is still configured (capacity), so only booking refuses it.
+  private branchOf(named: unknown, bookable = true): { branchId: string; name?: string } {
     if (named === undefined || named === null || named === '') return { branchId: DEFAULT_BRANCH_ID };
     const branch = this.deps.appointments.branch();
     if (branch === undefined) throw new BusinessError(503, 'Core directory unavailable. Retry the same request key.');
     if (branch === null) throw new BusinessError(404, 'Không tìm thấy chi nhánh.');
-    if (!branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng tiếp nhận lịch hẹn.');
+    if (bookable && !branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng tiếp nhận lịch hẹn.');
     return { branchId: branch.id, name: branch.name };
+  }
+
+  // M2.1: places per slot of each resource group at a branch (main when none is named).
+  async capacities(actor: Actor, query: { branchId?: unknown }) {
+    authorize(actor, 'booking.manage');
+    const { branchId } = this.branchOf(query.branchId, false);
+    return { branchId, items: await this.deps.appointments.capacities(branchId) };
+  }
+
+  // M2.1: an admin sets a branch's places per slot; today's and later slots follow, never below what they hold.
+  async setCapacity(actor: Actor, resourceGroup: string, input: { capacity?: unknown; branchId?: unknown }) {
+    authorize(actor, 'appointment.capacity.manage');
+    const capacity = input?.capacity;
+    if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 0 || capacity > 1000)
+      throw new BusinessError(422, 'Sức chứa phải là số nguyên từ 0 đến 1000.');
+    const { branchId } = this.branchOf(input?.branchId, false);
+    const known = await this.deps.appointments.capacities(branchId);
+    if (!known.some(item => item.resourceGroup === resourceGroup))
+      throw new BusinessError(404, 'Không tìm thấy nhóm dịch vụ.');
+    await this.deps.appointments.setCapacity(
+      branchId,
+      resourceGroup,
+      capacity,
+      vietnamInstant(todayInVietnam(), '00:00'),
+    );
+    const saved = (await this.deps.appointments.capacities(branchId)).find(
+      item => item.resourceGroup === resourceGroup,
+    )!;
+    return { branchId, capacity: saved };
   }
 
   async create(actor: Actor, input: CreateAppointmentInput): Promise<AppointmentRecord> {

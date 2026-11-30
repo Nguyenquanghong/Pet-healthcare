@@ -433,6 +433,18 @@ model AppointmentSlotUsage {
   @@map("appointment_slot_usage")
 }
 
+// M2.1: a branch's own places per slot for a resource group; absent = the chain default
+// (AppointmentResourceGroup.capacity). Written only by appointment_capacity_set (SECURITY DEFINER).
+model AppointmentBranchCapacity {
+  branchId      String   @map("branch_id")
+  resourceGroup String   @map("resource_group")
+  capacity      Int
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@id([branchId, resourceGroup])
+  @@map("appointment_branch_capacity")
+}
+
 model AppointmentPetSlot {
   petId         String   @map("pet_id")
   slotStart     DateTime @map("slot_start") @db.Timestamptz(6)

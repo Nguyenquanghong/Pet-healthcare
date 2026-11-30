@@ -488,3 +488,31 @@ test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the reques
   await assert.rejects(core.$executeRaw`UPDATE invoices SET branch_id='main' WHERE id=${invoice.id}`,/BRANCH_IMMUTABLE/);
   assert.ok(status(await request(`/api/invoices?branchId=${cn}`,{token:tokens.admin}),200).items.some(i=>i.id===invoice.id));
 });
+// M2.1: places per exam/Spa slot of a branch (its own row, else the chain default), set by an admin only.
+test('M2.1 slot capacity per branch: own capacity counts at that branch only, never below what later slots hold',async()=>{
+  const cn='m2-'+run.slice(0,8),off='m2-off-'+run.slice(0,8),ghost='m2-none-'+run.slice(0,8);
+  const day=new Date(Date.now()+7*3600000+4*86400000).toISOString().slice(0,10);
+  status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:cn,code:cn.toUpperCase(),name:'M2 '+run}}),201);
+  status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:off,code:off.toUpperCase(),name:'M2 off '+run,isActive:false}}),201);
+  const petA=await core.pet.create({data:{ownerId:owner,name:'M2 A '+run,species:'dog',allergies:[]}}),petB=await core.pet.create({data:{ownerId:other,name:'M2 B '+run,species:'cat',allergies:[]}});
+  const book=(petId,extras={})=>request('/api/appointments',{method:'POST',token:tokens.admin,key:randomUUID(),body:{petId,type:'general_checkup',date:day,time:'15:00',serviceName:'M2 '+run,...extras}});
+  const set=(body,{token=tokens.admin,group='exam'}={})=>request('/api/appointments/capacity/'+group,{method:'PATCH',token,body});
+  status(await set({capacity:1,branchId:cn},{token:tokens.staff}),403);
+  status(await request('/api/appointments/capacity'),403);
+  status(await set({capacity:1,branchId:cn},{group:'surgery-room'}),404);
+  status(await set({capacity:1,branchId:ghost}),404);
+  status(await set({capacity:1001,branchId:cn}),422);
+  const saved=status(await set({capacity:1,branchId:cn}),200);assert.deepEqual([saved.branchId,saved.capacity.capacity,saved.capacity.custom],[cn,1,true]);
+  assert.equal(status(await set({capacity:3,branchId:off}),200).capacity.capacity,3,'an inactive branch is still configured');
+  const listed=status(await request(`/api/appointments/capacity?branchId=${cn}`,{token:tokens.staff}),200).items;
+  assert.deepEqual(listed.find(i=>i.resourceGroup==='exam').capacity,1);assert.equal(listed.find(i=>i.resourceGroup==='spa').custom,false);
+  assert.equal(status(await request('/api/appointments/capacity',{token:tokens.staff}),200).items.find(i=>i.resourceGroup==='exam').custom,false,'main keeps the chain default');
+  status(await book(petA.id,{branchId:cn}),201);
+  assert.equal(status(await book(petB.id,{branchId:cn}),409).code,'APPOINTMENT_SLOT_FULL');
+  status(await book(petB.id),201);
+  const remaining=async b=>status(await request(`/api/appointments/availability?type=general_checkup&date=${day}${b?'&branchId='+b:''}`),200).slots.find(s=>s.time==='15:00').remaining;
+  assert.equal(await remaining(cn),0);assert.ok(await remaining()>0);
+  status(await set({capacity:0,branchId:cn}),409);
+  const [row]=await clinic.$queryRaw`SELECT capacity FROM appointment_slot_usage WHERE branch_id=${cn} AND resource_group='exam' AND slot_start=${new Date(day+'T15:00:00+07:00')}`;assert.equal(row.capacity,1,'a refused change moves nothing');
+  status(await set({capacity:2,branchId:cn}),200);status(await book(petB.id,{branchId:cn,time:'15:30'}),201);
+});

@@ -5,8 +5,10 @@
 // whole policy.
 export function clinicRouteLabel(p: string): string | undefined {
   const fixed =
-    /^\/api\/(dashboard\/clinic(\/activity)?|appointments\/(calendar|availability)|medical-records\/images|appointments|medical-records)$/;
+    /^\/api\/(dashboard\/clinic(\/activity)?|appointments\/(calendar|availability|capacity)|medical-records\/images|appointments|medical-records)$/;
   if (fixed.test(p)) return p;
+  // M2.1: a resource group is a label part, never an id.
+  if (/^\/api\/appointments\/capacity\/[^/]{1,40}$/.test(p)) return '/api/appointments/capacity/:resourceGroup';
   const item = p.match(
     /^\/api\/(appointments|medical-records)\/[^/]{1,200}(\/(status|reschedule|cancel|status-history|history|undo-status|reminder))?$/,
   );

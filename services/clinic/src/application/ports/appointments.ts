@@ -26,6 +26,7 @@ export const appointmentStatuses = [
 export type AppointmentType = (typeof appointmentTypes)[number];
 export type AppointmentStatus = (typeof appointmentStatuses)[number];
 
+export type SlotCapacity = { resourceGroup: string; capacity: number; defaultCapacity: number; custom: boolean };
 export type PetForAppointment = { id: string; ownerId: string; name: string };
 export type AppointmentRecord = {
   id: string;
@@ -74,6 +75,10 @@ export interface AppointmentRepository {
   // M1: Core's answer for the branch the request named (scope.ts asked); undefined when it named none.
   branch(): BranchSnapshot | null | undefined;
   doctorSlots(doctorId: string, from: Date, to: Date): Promise<Date[]>;
+  // M2.1: places per slot of each resource group at a branch (its own, else the chain default).
+  capacities(branchId: string): Promise<SlotCapacity[]>;
+  // Sets a branch's places per slot for a group from `from` on (409 below what a later slot holds).
+  setCapacity(branchId: string, resourceGroup: string, capacity: number, from: Date): Promise<void>;
   create(data: {
     petId: string;
     ownerId: string;

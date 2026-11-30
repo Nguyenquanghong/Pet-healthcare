@@ -65,8 +65,10 @@ export const coreLimitRules: readonly LimitRule[] = [login, register, activation
 // refused before the router have none.
 export function coreRouteLabel(p: string): string | undefined {
   const fixed =
-    /^\/api\/(auth\/(owner\/(login|register|activation(\/inspect)?)|admin\/login|me(\/password)?)|dashboard\/(core|clinic)|appointments\/(calendar|availability)|medical-records\/images|notifications\/(unread-count|send|read-all)|invoices\/checkout|bootstrap|analytics\/summary|openapi.json|docs|pets|owners|doctors|appointments|medical-records|hotel-bookings|branches|notifications|invoices|operations|payments)$/;
+    /^\/api\/(auth\/(owner\/(login|register|activation(\/inspect)?)|admin\/login|me(\/password)?)|dashboard\/(core|clinic)|appointments\/(calendar|availability|capacity)|medical-records\/images|notifications\/(unread-count|send|read-all)|invoices\/checkout|bootstrap|analytics\/summary|openapi.json|docs|pets|owners|doctors|appointments|medical-records|hotel-bookings|branches|notifications|invoices|operations|payments)$/;
   if (fixed.test(p)) return p;
+  // M2.1: a resource group is a label part, never an id.
+  if (/^\/api\/appointments\/capacity\/[^/]{1,40}$/.test(p)) return '/api/appointments/capacity/:resourceGroup';
   const item = p.match(
     /^\/api\/(pets|owners|appointments|medical-records|hotel-bookings|notifications|invoices|operations|branches)\/[^/]{1,200}(\/(status|reschedule|cancel|status-history|history|undo-status|reminder|read|pay|daily-care|activation))?$/,
   );

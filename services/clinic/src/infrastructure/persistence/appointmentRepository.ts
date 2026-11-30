@@ -5,6 +5,7 @@ import type {
   AppointmentType,
 } from '../../application/ports/appointments.js';
 import { appointmentSlotWrite } from './appointmentSlotConflict.js';
+import { BusinessError } from '../../domain/error.js';
 import type { RequestDirectory } from '../core/directory.js';
 import { transaction, writer, type Client } from './shared.js';
 
@@ -61,6 +62,30 @@ class Appointments implements AppointmentRepository {
         select: { slotStart: true },
       })
     ).map(s => s.slotStart);
+  }
+  async capacities(branchId: string) {
+    const [groups, own] = await Promise.all([
+      this.db.appointmentResourceGroup.findMany({ orderBy: { resourceGroup: 'asc' } }),
+      this.db.appointmentBranchCapacity.findMany({ where: { branchId } }),
+    ]);
+    const byGroup = new Map(own.map(row => [row.resourceGroup, row.capacity]));
+    return groups.map(g => ({
+      resourceGroup: g.resourceGroup,
+      capacity: byGroup.get(g.resourceGroup) ?? g.capacity,
+      defaultCapacity: g.capacity,
+      custom: byGroup.has(g.resourceGroup),
+    }));
+  }
+  // appointment_capacity_set is SECURITY DEFINER: the runtime role reads the slot tables and never writes them.
+  async setCapacity(branchId: string, resourceGroup: string, capacity: number, from: Date) {
+    try {
+      await this.db
+        .$queryRaw`SELECT appointment_capacity_set(${branchId}, ${resourceGroup}, ${capacity}::int, ${from})::text`;
+    } catch (error) {
+      if (String((error as { message?: unknown })?.message ?? '').includes('appointment_slot_usage_capacity_check'))
+        throw new BusinessError(409, 'Không thể giảm sức chứa xuống dưới số lịch đã đặt của các khung giờ tới.');
+      throw error;
+    }
   }
   async create(data: Parameters<AppointmentRepository['create']>[0]) {
     const row = await appointmentSlotWrite(this.db.appointment.create({ data }));
