@@ -66,6 +66,8 @@ export interface BillingSourceSnapshot extends ReservationSnapshot {
   clinicName: string;
   date: string;
   time: string;
+  // M1: optional; a snapshot stored before multi-branch has none (read as main).
+  branchId?: string;
 }
 export interface DirectoryEntry {
   id: string;

@@ -18,6 +18,17 @@ test('the table grants are the P7 runtime grants, unchanged', () => {
   assert.ok(sql.includes('GRANT USAGE,SELECT ON SEQUENCE public.invoice_transfer_code_seq TO "core_app"'));
 });
 
+// M1 multi-branch: Core reads and writes branches (an admin adds one with its room capacities), while the legacy
+// clinical tables stay out of every grant, so core_app still gets 42501 on public.appointments.
+test('core_app reads and writes branches but gets no grant on the legacy clinical tables', () => {
+  const grants = renderRolesSql('core').split('\n').filter(line => line.startsWith('GRANT ') && line.includes('"core_app"'));
+  const on = verb => grants.filter(line => line.startsWith('GRANT ' + verb + ' ON ')).join('\n');
+  assert.ok(on('SELECT').includes('public."branches"'), 'SELECT on branches');
+  assert.ok(on('INSERT,UPDATE,DELETE').includes('public."branches"'), 'write on branches');
+  for (const table of ['appointments', 'medical_records', 'medical_images', 'notifications'])
+    assert.ok(!grants.some(line => line.includes('public."' + table + '"')), 'no grant on legacy ' + table);
+});
+
 test('the legacy guard precedes every change, uses the same error codes, and the script stays psql-meta-command free', () => {
   const sql = renderRolesSql('core'), at = text => { const i = sql.indexOf(text); assert.ok(i >= 0, text); return i; };
   assert.ok(at('LOCAL_NOTIFICATION_MIGRATION_REQUIRED') < at('LOCAL_CLINIC_MIGRATION_REQUIRED'));

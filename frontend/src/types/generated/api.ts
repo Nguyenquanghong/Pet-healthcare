@@ -41,7 +41,7 @@ export interface ApiSchemas {
     /** Core source revision. Projection search may lag; related DTOs use current Core source. */
     directoryVersion?: number;
     /** AQ-05: only in session responses (login, register, /auth/me). What the shared permission matrix lets this role do; a UI hint, every request is still authorized by the server. */
-    permissions?: ("booking.manage" | "booking.reopen" | "hotel.care-note.write" | "hotel.capacity.manage" | "medical-record.write" | "medical-record.assign-doctor" | "medical-record.history" | "medical-record.restore" | "billing.manage" | "billing.audit" | "billing.self-service" | "owner.manage" | "directory.read" | "notification.send" | "clinic-activity.read")[];
+    permissions?: ("booking.manage" | "booking.reopen" | "hotel.care-note.write" | "hotel.capacity.manage" | "branch.manage" | "medical-record.write" | "medical-record.assign-doctor" | "medical-record.history" | "medical-record.restore" | "billing.manage" | "billing.audit" | "billing.self-service" | "owner.manage" | "directory.read" | "notification.send" | "clinic-activity.read")[];
   };
   Pet: {
     id: string;

@@ -76,7 +76,7 @@ test.after(async()=>{
 });
 
 test('fresh marked source and targets use non-owner roles; original monolith credentials and all legacy model fields are present',async()=>{
-  assert.equal(sourceNames.length,20);// + AQ-10 HotelRoomCapacity, HotelRoomNightassert.equal((await db.legacy.appointment.findMany()).length,10);
+  assert.equal(sourceNames.length,21);// + AQ-10 HotelRoomCapacity, HotelRoomNight; + M1 Branchassert.equal((await db.legacy.appointment.findMany()).length,10);
   assert.ok(status(await request('/api/pets'),200).items.some(p=>p.id===fixture.pet.id));
   for(const kind of ['legacy','core','clinic','notification']){const [role]=await db[kind].$queryRaw`SELECT rolsuper,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname=current_user`;assert.deepEqual(role,{rolsuper:false,rolcreatedb:false,rolcreaterole:false});const owners=await db[kind].$queryRaw`SELECT tableowner FROM pg_tables WHERE schemaname='runtime'`;assert.ok(owners.every(r=>r.tableowner==='p2_bootstrap'));}
 });

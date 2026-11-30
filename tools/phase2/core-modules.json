@@ -179,7 +179,9 @@
     ],
     "directory": [
       "pet",
-      "pets"
+      "pets",
+      "branch",
+      "branches"
     ],
     "hotel": [
       "hotelBooking",

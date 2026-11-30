@@ -5149,6 +5149,7 @@
                 "booking.reopen",
                 "hotel.care-note.write",
                 "hotel.capacity.manage",
+                "branch.manage",
                 "medical-record.write",
                 "medical-record.assign-doctor",
                 "medical-record.history",

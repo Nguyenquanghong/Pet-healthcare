@@ -6,18 +6,18 @@ type RoomType = 'standard' | 'deluxe' | 'vip';
 
 export class PrismaHotelCapacityRepository implements HotelCapacityRepository {
   constructor(private readonly client: PrismaClient) {}
-  list() {
-    return this.client.hotelRoomCapacity.findMany({ orderBy: { roomType: 'asc' } });
+  list(branchId = 'main') {
+    return this.client.hotelRoomCapacity.findMany({ where: { branchId }, orderBy: { roomType: 'asc' } });
   }
-  async set(roomType: string, capacity: number, from: Date) {
+  async set(roomType: string, capacity: number, from: Date, branchId = 'main') {
     try {
       return await this.client.$transaction(async tx => {
         const saved = await tx.hotelRoomCapacity.update({
-          where: { roomType: roomType as RoomType },
+          where: { branchId_roomType: { branchId, roomType: roomType as RoomType } },
           data: { capacity },
         });
         await tx.hotelRoomNight.updateMany({
-          where: { roomType: roomType as RoomType, night: { gte: from } },
+          where: { branchId, roomType: roomType as RoomType, night: { gte: from } },
           data: { capacity },
         });
         return saved;
