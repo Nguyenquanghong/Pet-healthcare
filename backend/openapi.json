@@ -5316,6 +5316,138 @@
           }
         }
       }
+    },
+    "/branches/staff": {
+      "get": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Staff and doctors with their branches (admin)",
+        "operationId": "get_api_branches_staff",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.2: branch.manage. Admins are never limited to branches and are not listed.",
+        "responses": {
+          "200": {
+            "description": "Staff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StaffBranches"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/branches/staff/{userId}": {
+      "put": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Set the branches of a staff member or doctor (admin)",
+        "operationId": "put_api_branches_staff_userId",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.2: branch.manage. Takes effect on their next request (Core reads it from the account). Empty branchIds = the whole chain.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "branchIds": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    }
+                  }
+                },
+                "required": [
+                  "branchIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "staff": {
+                      "$ref": "#/components/schemas/StaffBranches"
+                    }
+                  },
+                  "required": [
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9210,6 +9342,39 @@
           "capacity",
           "defaultCapacity",
           "custom"
+        ]
+      },
+      "StaffBranches": {
+        "type": "object",
+        "description": "M2.2: a staff member or doctor and the branches they work at; empty = the whole chain.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "doctor",
+              "staff"
+            ]
+          },
+          "branchIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "role",
+          "branchIds"
         ]
       }
     }

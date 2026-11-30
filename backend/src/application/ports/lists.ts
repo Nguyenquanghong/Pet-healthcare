@@ -34,7 +34,9 @@ export type ListQuery = {
   // M1: a branch slug; absent lists every branch.
   branchId?: string;
 };
-export type ListScope = { ownerId?: string; recipientRole?: string };
+// M2.2: branchIds limits a staff member's or doctor's lists to their branches.
+export type BranchWhere = string | { in: string[] };
+export type ListScope = { ownerId?: string; recipientRole?: string; branchIds?: string[] };
 export type ListResult = { data: ListData; total: number; counts: Record<string, number> };
 export type BillingFigures = {
   received: number;
@@ -46,7 +48,8 @@ export type BillingFigures = {
 };
 export interface ListsRepository {
   page(resource: ListResource, scope: ListScope, query: ListQuery): Promise<ListResult>;
-  billingFigures(month?: string, branchId?: string): Promise<BillingFigures>;
+  // M2.2: branch is one branch or the set of an actor's branches ({ in: [] } matches nothing).
+  billingFigures(month?: string, branch?: BranchWhere): Promise<BillingFigures>;
   calendar(scope: ListScope, month: string, category?: string): Promise<Record<string, number>>;
   doctors(): Promise<{ id: string; fullName: string }[]>;
 }

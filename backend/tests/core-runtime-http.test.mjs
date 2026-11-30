@@ -169,6 +169,8 @@ test('Core labels every route it serves or proxies by template, and nothing else
     '/api/public/pets/tok/rescue-reports': '/api/public/pets/:token/rescue-reports',
     '/api/branches': '/api/branches', // M1 multi-branch
     '/api/branches/cn2': '/api/branches/:id',
+    '/api/branches/staff': '/api/branches/staff', // M2.2
+    '/api/branches/staff/u-1': '/api/branches/staff/:userId',
     '/api/appointments/capacity': '/api/appointments/capacity', // M2.1
     '/api/appointments/capacity/exam': '/api/appointments/capacity/:resourceGroup',
     '/api/dashboard/clinic/activity': undefined,

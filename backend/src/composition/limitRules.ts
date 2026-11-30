@@ -67,6 +67,9 @@ export function coreRouteLabel(p: string): string | undefined {
   const fixed =
     /^\/api\/(auth\/(owner\/(login|register|activation(\/inspect)?)|admin\/login|me(\/password)?)|dashboard\/(core|clinic)|appointments\/(calendar|availability|capacity)|medical-records\/images|notifications\/(unread-count|send|read-all)|invoices\/checkout|bootstrap|analytics\/summary|openapi.json|docs|pets|owners|doctors|appointments|medical-records|hotel-bookings|branches|notifications|invoices|operations|payments)$/;
   if (fixed.test(p)) return p;
+  // M2.2: staff branch assignment (before the /api/branches/:id template).
+  if (p === '/api/branches/staff') return p;
+  if (/^\/api\/branches\/staff\/[^/]{1,200}$/.test(p)) return '/api/branches/staff/:userId';
   // M2.1: a resource group is a label part, never an id.
   if (/^\/api\/appointments\/capacity\/[^/]{1,40}$/.test(p)) return '/api/appointments/capacity/:resourceGroup';
   const item = p.match(

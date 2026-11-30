@@ -2,7 +2,8 @@ import jwt from 'jsonwebtoken';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
 import { roles, type Role } from '../domain/auth.js';
 
-export type AuthPayload = { sub: string; role: Role };
+// M2.2: branchIds never comes from the token; currentAccount adds it from the account row.
+export type AuthPayload = { sub: string; role: Role; branchIds?: string[] };
 let cached: ReturnType<typeof readAsymmetric> | undefined;
 let cachedSource: string | undefined;
 

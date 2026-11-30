@@ -5,6 +5,7 @@ export type { InvoiceLine };
 
 export type InvoiceValue = {
   id: string;
+  branchId: string;
   invoiceCode: string;
   type: string;
   ownerId: string;

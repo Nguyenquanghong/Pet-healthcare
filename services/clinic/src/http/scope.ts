@@ -4,7 +4,7 @@ import type { Actor } from '../domain/auth.js';
 import { authorize, type Permission } from '../domain/authorization.js';
 import { BusinessError } from '../domain/error.js';
 import { objectInput } from '../domain/validation.js';
-import { isBranchId } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, isBranchId } from '@nipopeto/contracts';
 import {
   DeferredDirectory,
   RequestDirectory,
@@ -128,6 +128,15 @@ export function pep(route: ClinicRoute, { source, lookup }: ScopeDeps): express.
       ...(req.body?.doctorId ? { doctorId: req.body.doctorId } : {}),
       ...(branchId ? { branchId } : {}),
     });
+    // M2.2: a staff member or doctor limited to some branches never reaches an appointment of another branch, and
+    // books only at their branches (404, as for a resource that does not exist).
+    const branches = snapshot.actor.branchIds?.length ? snapshot.actor.branchIds : null;
+    if (branches && route.resource === 'appointment' && !RESERVED_IDS.has(String(req.params.id))) {
+      const at = await lookup.branchOfAppointment(String(req.params.id));
+      if (at !== null && !branches.includes(at)) throw new BusinessError(404, 'Clinic resource not found.');
+    }
+    if (branches && route.branch && !branches.includes(branchId ?? DEFAULT_BRANCH_ID))
+      throw new BusinessError(404, 'Không tìm thấy chi nhánh.');
     res.locals.directory = new RequestDirectory(source!, actor, token, snapshot);
     next();
   };

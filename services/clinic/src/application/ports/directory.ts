@@ -13,7 +13,8 @@ export type DoctorSnapshot = { id: string; fullName: string };
 // request named no branch. Core never refuses for a branch; Clinic answers 404 (null) or 409 (inactive) itself.
 export type BranchSnapshot = { id: string; name: string; isActive: boolean };
 export type DirectorySnapshot = {
-  actor: Actor & { fullName: string };
+  // M2.2: branchIds only for a staff member or doctor limited to these branches (absent = the whole chain).
+  actor: Actor & { fullName: string; branchIds?: string[] };
   pets: PetSnapshot[];
   owners: OwnerSnapshot[];
   doctor?: DoctorSnapshot;
@@ -30,4 +31,6 @@ export interface DirectoryLookup {
   doctor(id: string): Promise<DoctorSnapshot>;
   // The acting user as Core verified them for this request.
   signer(): DoctorSnapshot;
+  // M2.2: the branches Core limits the actor to, or null for the whole chain (asks Core when not yet asked).
+  branchScope(): Promise<string[] | null>;
 }

@@ -2,6 +2,7 @@ import type { Actor } from '../../domain/auth.js';
 import type { BootstrapRepository } from '../ports/bootstrap.js';
 import { BusinessError } from '../../domain/error.js';
 import { isBranchId } from '@nipopeto/contracts';
+import { branchFilter } from '../../domain/branchScope.js';
 
 export class BootstrapService {
   constructor(private readonly repository: BootstrapRepository) {}
@@ -12,7 +13,8 @@ export class BootstrapService {
     if (branchId !== undefined && !isBranchId(branchId)) throw new BusinessError(422, 'Invalid branchId.');
     const isAdmin = actor.role !== 'owner';
     const ownerId = isAdmin ? undefined : actor.sub;
-    const data = await this.repository.load(isAdmin, ownerId, view, branchId as string | undefined);
+    const branch = branchFilter(actor, branchId as string | undefined);
+    const data = await this.repository.load(isAdmin, ownerId, view, branch === 'none' ? { in: [] } : branch);
     return { currentOwnerId: ownerId ?? data.owners[0]?.id ?? '', ...data };
   }
 }

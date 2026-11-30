@@ -1,7 +1,8 @@
-import { Prisma, type PrismaClient, type RoomType } from '@prisma/client';
+import { Prisma, type PrismaClient, type Role, type RoomType } from '@prisma/client';
 import { BusinessError } from '../../domain/error.js';
 import type { BranchRepository, BranchWrite } from '../../application/ports/branches.js';
 
+const staffSelect = { id: true, fullName: true, role: true, branchIds: true } as const;
 const taken = (error: unknown) =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
     ? new BusinessError(409, 'Mã định danh hoặc mã chi nhánh đã tồn tại.')
@@ -32,6 +33,25 @@ export class PrismaBranchRepository implements BranchRepository {
     } catch (error) {
       throw taken(error);
     }
+  }
+  staff(roles: string[]) {
+    return this.client.user.findMany({
+      where: { role: { in: roles as Role[] } },
+      select: staffSelect,
+      orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
+    });
+  }
+  assign(userId: string, roles: string[], branchIds: string[]) {
+    return this.client.$transaction(async tx => {
+      const user = await tx.user.findFirst({
+        where: { id: userId, role: { in: roles as Role[] } },
+        select: { id: true },
+      });
+      if (!user) return null;
+      if ((await tx.branch.count({ where: { id: { in: branchIds } } })) !== branchIds.length)
+        throw new BusinessError(422, 'Có chi nhánh không tồn tại.');
+      return tx.user.update({ where: { id: userId }, data: { branchIds }, select: staffSelect });
+    });
   }
   async update(id: string, data: Partial<BranchWrite>) {
     try {

@@ -28,6 +28,23 @@ export function createBranchesRouter(service: BranchesService) {
     }
   });
 
+  // M2.2: before /:id, so 'staff' is never read as a branch id.
+  router.get('/staff', async (req, res) => {
+    try {
+      res.json({ items: await service.staff(req.auth!) });
+    } catch (error) {
+      failure(res, error);
+    }
+  });
+
+  router.put('/staff/:userId', async (req, res) => {
+    try {
+      res.json({ staff: await service.assign(req.auth!, req.params.userId, req.body ?? {}) });
+    } catch (error) {
+      failure(res, error);
+    }
+  });
+
   router.post('/', async (req, res) => {
     try {
       res.status(201).json({ branch: dto(await service.create(req.auth!, req.body ?? {})) });

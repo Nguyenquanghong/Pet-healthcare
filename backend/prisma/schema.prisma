@@ -100,6 +100,8 @@ model User {
   passwordChangedAt DateTime? @map("password_changed_at")
   fullName       String   @map("full_name")
   role           Role     @default(owner)
+  // M2.2: branches a staff member or doctor works at; empty = the whole chain (admins and owners are never scoped).
+  branchIds      String[] @default([]) @map("branch_ids")
   address        String?
   avatarUrl      String?  @map("avatar_url")
   createdAt      DateTime @default(now()) @map("created_at")

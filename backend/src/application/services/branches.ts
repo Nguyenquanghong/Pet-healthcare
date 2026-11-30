@@ -1,4 +1,5 @@
-import { DEFAULT_BRANCH_ID, isBranchId } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, isBranchId, roles } from '@nipopeto/contracts';
+import { branchAssignable } from '../../domain/branchScope.js';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
@@ -31,6 +32,9 @@ const unknownFields = (input: Record<string, unknown>, extra: string[] = []) => 
   if (names.length) throw new BusinessError(422, 'Unknown branch fields: ' + names.join(', ') + '.');
 };
 
+// M2.2: the roles that can be limited to branches (booking.manage without branch.manage), from the matrix.
+const assignableRoles = () => roles.filter(branchAssignable);
+
 export class BranchesService {
   constructor(private readonly repository: BranchRepository) {}
 
@@ -49,6 +53,29 @@ export class BranchesService {
     if (!isBranchId(input.id))
       throw new BusinessError(422, 'Mã định danh chi nhánh phải gồm 2–40 ký tự a-z, 0-9 hoặc dấu gạch ngang.');
     return this.repository.create(input.id, fields(input, false) as BranchWrite, { ...DEFAULT_ROOM_CAPACITIES });
+  }
+
+  async staff(actor: Actor) {
+    authorize(actor, 'branch.manage');
+    return this.repository.staff(assignableRoles());
+  }
+
+  // Empty branchIds gives the whole chain back.
+  async assign(actor: Actor, userId: string, input: unknown) {
+    authorize(actor, 'branch.manage');
+    objectInput(input);
+    const ids = input.branchIds;
+    if (
+      Object.keys(input).some(key => key !== 'branchIds') ||
+      !Array.isArray(ids) ||
+      ids.length > 50 ||
+      !ids.every(isBranchId) ||
+      new Set(ids).size !== ids.length
+    )
+      throw new BusinessError(422, 'branchIds phải là danh sách mã chi nhánh không trùng (tối đa 50).');
+    const saved = await this.repository.assign(userId, assignableRoles(), ids as string[]);
+    if (!saved) throw new BusinessError(404, 'Không tìm thấy bác sĩ hoặc nhân viên.');
+    return saved;
   }
 
   async update(actor: Actor, id: string, input: unknown) {

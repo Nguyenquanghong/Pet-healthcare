@@ -29,7 +29,7 @@ export class AuthoritativeAppointmentQueries implements AppointmentQueries {
 
   async calendar(
     actor: Actor,
-    { month, category, branchId }: AppointmentCalendarQuery,
+    { month, category, branchId, branches }: AppointmentCalendarQuery,
   ): Promise<AppointmentCalendarResult> {
     if (branchId !== undefined && !isBranchId(branchId)) throw new BusinessError(422, 'Invalid branchId.');
     if (
@@ -45,7 +45,17 @@ export class AuthoritativeAppointmentQueries implements AppointmentQueries {
       where: {
         ...(actor.role === 'owner' ? { ownerId: actor.sub } : {}),
         ...(category ? { type: category === 'spa' ? { in: [...spa] } : { notIn: [...spa] } } : {}),
-        ...(branchId ? { branchId: branchId as string } : {}),
+        ...(branches
+          ? {
+              branchId: branchId
+                ? branches.includes(branchId as string)
+                  ? (branchId as string)
+                  : { in: [] }
+                : { in: branches },
+            }
+          : branchId
+            ? { branchId: branchId as string }
+            : {}),
         appointmentDate: { gte: new Date(Date.UTC(y!, m! - 1, 1)), lt: new Date(Date.UTC(y!, m!, 1)) },
       },
       _count: true,

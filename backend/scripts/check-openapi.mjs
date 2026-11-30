@@ -68,5 +68,5 @@ for (const [path, methods] of Object.entries(spec.paths)) {
   }
 }
 assert.deepEqual([...documented].sort(), [...runtime].sort(), "OpenAPI routes differ from mounted runtime routes");
-assert.equal(runtime.size, 80, "P2 unread-count, P4 operations, P5 dashboard regions, D1 Clinic activity, AQ-15 medical record history, AQ-09 image restore, AQ-10 hotel capacity, P11 doctor list, P10 availability and M1 branches (GET, POST, PATCH), M2.1 slot capacity (GET, PATCH) preserve the original 65 operations");
+assert.equal(runtime.size, 82, "P2 unread-count, P4 operations, P5 dashboard regions, D1 Clinic activity, AQ-15 medical record history, AQ-09 image restore, AQ-10 hotel capacity, P11 doctor list, P10 availability and M1 branches (GET, POST, PATCH), M2.1 slot capacity (GET, PATCH), M2.2 staff branches (GET, PUT) preserve the original 65 operations");
 process.stdout.write(`OpenAPI PASS: ${runtime.size} operations match source and schemas validate.\n`);

@@ -7,7 +7,15 @@ import {
   type RoomType,
   type PaymentStatus,
 } from '@prisma/client';
-import type { ListsRepository, ListData, ListQuery, ListResource, ListScope } from '../../application/ports/lists.js';
+import type {
+  BranchWhere,
+  ListsRepository,
+  ListData,
+  ListQuery,
+  ListResource,
+  ListScope,
+} from '../../application/ports/lists.js';
+import { branchFilter } from '../../domain/branchScope.js';
 
 export const emptyListData = (): ListData => ({
   owners: [],
@@ -33,7 +41,10 @@ export const listFilters = (scope: ListScope, query: ListQuery) => {
     OR: [text('name'), text('breed'), text('microchipId'), text('id'), { owner: contact() }],
   });
   const joinedSearch = () => (query.q ? [{ pet: petSearch() }, { owner: contact() }] : []);
-  return { bounds, ownerId, identity, owner, text, contact, petSearch, joinedSearch };
+  // M2.2: the requested branch within the actor's branches (none outside them), else all of their branches.
+  const scoped = branchFilter({ branchIds: scope.branchIds }, query.branchId);
+  const branch = scoped === undefined ? {} : { branchId: scoped === 'none' ? { in: [] as string[] } : scoped };
+  return { bounds, ownerId, identity, owner, text, contact, petSearch, joinedSearch, branch };
 };
 export type ListFilters = ReturnType<typeof listFilters>;
 
@@ -132,7 +143,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.roomType ? { roomType: query.roomType as RoomType } : {}),
-      ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...filters.branch,
       ...(query.mode === 'unbilled' ? { status: { in: ['in_stay', 'checked_out'] }, invoices: { none: {} } } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('id')] } : {}),
     };
@@ -161,7 +172,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.bookingId ? { hotelBookingId: query.bookingId } : {}),
-      ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...filters.branch,
       ...(query.q ? { OR: [...joinedSearch(), text('invoiceCode'), text('transferCode'), text('id')] } : {}),
     };
     const where = { ...base, ...(query.status ? { paymentStatus: query.status as PaymentStatus } : {}) };
@@ -223,7 +234,7 @@ export class PrismaListsRepository implements ListsRepository {
       orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
     });
   }
-  async billingFigures(month?: string, branchId?: string) {
+  async billingFigures(month?: string, branchId?: BranchWhere) {
     let range: { gte: Date; lt: Date } | undefined;
     if (month) {
       const [year, number] = month.split('-').map(Number);

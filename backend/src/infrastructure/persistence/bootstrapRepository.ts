@@ -52,7 +52,7 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
-    hotel: OwnerScope & { branchId?: string },
+    hotel: OwnerScope & { branchId?: string | { in: string[] } },
   ) {
     const [
       owners,
@@ -112,7 +112,7 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
-    hotel: OwnerScope & { branchId?: string },
+    hotel: OwnerScope & { branchId?: string | { in: string[] } },
   ) {
     if (isAdmin) {
       const [todayRows, pendingRows] = this.clinical ? await this.clinical.adminAppointments(tx, today) : [[], []];
@@ -152,7 +152,12 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
       });
   }
   // M1: `branchId` narrows the hotel figures and rows of the dashboard to one branch; owners and pets stay chain-wide.
-  async load(isAdmin: boolean, ownerId?: string, view: 'session' | 'dashboard' = 'session', branchId?: string) {
+  async load(
+    isAdmin: boolean,
+    ownerId?: string,
+    view: 'session' | 'dashboard' = 'session',
+    branchId?: string | { in: string[] },
+  ) {
     return this.client.$transaction(
       async tx => {
         const data = emptyListData();

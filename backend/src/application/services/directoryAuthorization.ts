@@ -1,4 +1,5 @@
 import type { Actor, Role } from '../../domain/auth.js';
+import { branchScoped } from '../../domain/branchScope.js';
 import type { UserAccount } from '../ports/auth.js';
 import type { DirectoryBranch, DirectoryDoctor, DirectoryReader, DirectoryRequest } from '../ports/directory.js';
 import type { PetValue } from '../ports/pets.js';
@@ -6,7 +7,8 @@ import type { PetValue } from '../ports/pets.js';
 export type DirectoryRefusal = { status: 401 | 403 | 404 | 422; error: string; code?: string };
 export type DirectoryGrant = {
   status: 200;
-  actor: { sub: string; role: Role; fullName: string };
+  // M2.2: branchIds only for a staff member or doctor scoped to some branches (Clinic limits them the same way).
+  actor: { sub: string; role: Role; fullName: string; branchIds?: string[] };
   pets: PetValue[];
   owners: UserAccount[];
   doctor?: DirectoryDoctor;
@@ -40,7 +42,12 @@ export class DirectoryAuthorization {
     if (owners.length !== allOwnerIds.length) return { status: 404, error: 'Owner not found.' };
     return {
       status: 200,
-      actor: { sub: sender.id, role: sender.role, fullName: sender.fullName },
+      actor: {
+        sub: sender.id,
+        role: sender.role,
+        fullName: sender.fullName,
+        ...(branchScoped(sender) ? { branchIds: sender.branchIds } : {}),
+      },
       pets,
       owners: allOwnerIds.map(id => byId.get(id)!),
       ...(doctor ? { doctor } : {}),

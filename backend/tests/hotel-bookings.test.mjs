@@ -129,3 +129,16 @@ test("M1: the same request key sent again for another branch is a different requ
   await assert.rejects(f.service.create(owner, { ...input, branchId: "cn2" }), { status: 409 });
   assert.equal(f.committed.length, 1);
 });
+
+// M2.2: a staff member limited to branches books, reads and annotates stays of those branches only.
+test("M2.2: a scoped staff member books only at their branches and does not see other branches' stays", async () => {
+  const f = fixture();
+  const scoped = { sub: "staff-2", role: "staff", branchIds: ["cn2"] };
+  const input = { petId: "pet-1", checkIn: "2099-05-01", checkOut: "2099-05-02" };
+  await assert.rejects(f.service.create(scoped, { ...input, requestKey: "scoped-main-key-00001" }), { status: 404 });
+  // (the fixture gives every booking the same id, so the main stay is created first and found first)
+  const atMain = await f.service.create(staff, { ...input, checkIn: "2099-06-01", checkOut: "2099-06-02", requestKey: "staff-main-key-000001" });
+  await assert.rejects(f.service.find(scoped, atMain.id), { status: 404 });
+  assert.equal((await f.service.find(staff, atMain.id)).id, atMain.id);
+  assert.equal((await f.service.create(scoped, { ...input, branchId: "cn2", requestKey: "scoped-cn2-key-000001" })).branchId, "cn2");
+});

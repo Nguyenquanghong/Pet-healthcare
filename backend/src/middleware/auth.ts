@@ -15,7 +15,9 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header?.startsWith('Bearer ')) return res.status(401).json({ error: 'Authentication is required.' });
   try {
-    req.auth = requestActor(req, verifyToken);
+    const actor = requestActor(req, verifyToken);
+    // M2.2: keep the branch scope currentAccount read from the account row for this same actor.
+    req.auth = req.auth?.sub === actor.sub && req.auth.branchIds ? { ...actor, branchIds: req.auth.branchIds } : actor;
     next();
   } catch {
     return res.status(401).json({ error: 'Your session is invalid or has expired.' });

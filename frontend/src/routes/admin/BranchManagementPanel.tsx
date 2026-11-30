@@ -6,6 +6,7 @@ import { QueryStatus } from "../../components/ui/QueryStatus";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { MAIN_BRANCH_ID, type Branch, type BranchInput, type BranchPatch } from "../../types/branch";
+import { StaffBranchPanel } from "./StaffBranchPanel";
 
 type Draft = { id: string; code: string; name: string; address: string; phone: string; openingHours: string };
 const emptyDraft: Draft = { id: "", code: "", name: "", address: "", phone: "", openingHours: "" };
@@ -111,6 +112,7 @@ export function BranchManagementPanel() {
           </li>
         ))}
       </ul>
+      <StaffBranchPanel branches={branches} />
     </section>
   );
 }

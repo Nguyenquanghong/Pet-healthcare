@@ -807,4 +807,10 @@ export interface ApiSchemas {
     defaultCapacity: number;
     custom: boolean;
   };
+  StaffBranches: {
+    id: string;
+    fullName: string;
+    role: "doctor" | "staff";
+    branchIds: string[];
+  };
 }
