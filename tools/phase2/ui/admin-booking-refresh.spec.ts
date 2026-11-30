@@ -15,6 +15,9 @@ async function fixture(context: BrowserContext) {
     if (path === '/api/auth/me') return json({ user: isOwner ? owner : { ...owner, id: 'refresh-admin', role: 'admin' } });
     if (path === '/api/notifications/unread-count') return json({ unread: 0, asOf: new Date().toISOString() });
     if (path === '/api/pets') return json(page([pet]));
+    // Multi-branch: the booking forms and admin filters read the branch list once on mount.
+    if (path === '/api/branches' && request.method() === 'GET') return json({ items: [{ id: 'main', code: 'MAIN', name: 'Nippon Pet Care', address: null, phone: null,
+      openingHours: null, isActive: true, createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' }] });
     if (path === '/api/appointments/calendar') return json({});
     if (path === '/api/dashboard/core') return json({ asOf: new Date().toISOString(), owners: [owner], pets: [pet], hotelBookings: state.hotels,
       summary: { totals: { pets: 1, owners: 1, hotelBookings: state.hotels.length }, species: { dog: 1 }, hotelStatus: { pending: state.hotels.length } } });

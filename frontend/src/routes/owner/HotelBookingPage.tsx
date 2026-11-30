@@ -36,6 +36,9 @@ import type { ListPage } from '../../types/list';
 import type { Pet } from '../../types/pet';
 import { QueryStatus } from '../../components/ui/QueryStatus';
 import { newRequestKey } from '../../services/requestKey';
+import { branchName, useBranches } from '../../services/useBranches';
+import { MAIN_BRANCH_ID } from '../../types/branch';
+import { BranchBadge, BranchSelect } from '../../components/ui/BranchSelect';
 
 export function HotelBookingPage() {
   const navigate = useNavigate();
@@ -49,6 +52,8 @@ export function HotelBookingPage() {
   const [roomType, setRoomType] = useState<HotelRoomType>("deluxe");
   const [serviceKeys, setServiceKeys] = useState<HotelServiceKey[]>(["special_diet"]);
   const [ownerNote, setOwnerNote] = useState("");
+  const { branches } = useBranches();
+  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
   const [bookingError, setBookingError] = useState("");
   const [pending, setPending] = useState(false);
   const sending = useRef(false);
@@ -72,7 +77,7 @@ const nights = calculateNights(checkIn, checkOut);
 
   const handleSubmit = async () => {
     if (!petId || !datesValid || sending.current) return;
-    const input = { petId, checkIn, checkOut, roomType, serviceKeys, ownerNote };
+    const input = { petId, checkIn, checkOut, roomType, serviceKeys, ownerNote, branchId };
     const payload = JSON.stringify({ ...input, serviceKeys: [...serviceKeys].sort() });
     if (request.current?.payload !== payload) request.current = { payload, key: newRequestKey() };
     sending.current = true; setPending(true); setBookingError("");
@@ -127,6 +132,7 @@ const nights = calculateNights(checkIn, checkOut);
 
               <div className="space-y-4">
                 <SelectPetCard ownerPets={ownerPets} petId={petId} onPetChange={setPetId} />
+                <BranchSelect id="hotel-branch" branches={branches} value={branchId} onChange={setBranchId} />
                 <StayDatesCard checkIn={checkIn} checkOut={checkOut} onCheckInChange={setCheckIn} onCheckOutChange={setCheckOut} />
                 {!datesValid && <p role="alert" className="text-sm text-rose-700">Chọn ngày nhận từ hôm nay và ngày trả sau ngày nhận ít nhất một đêm.</p>}
                 <RoomTypeCard roomType={roomType} onRoomTypeChange={setRoomType} />
@@ -166,7 +172,7 @@ const nights = calculateNights(checkIn, checkOut);
                       <Link className="text-sm font-semibold text-primary underline" to={`/owner/hotel-bookings/${b.id}`}>Xem chi tiết đặt phòng</Link>
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="font-bold text-slate-900">{pet?.name ?? b.petId}</p>
+                          <p className="font-bold text-slate-900">{pet?.name ?? b.petId} <BranchBadge name={branchName(branches, b.branchId)} /></p>
                           <p className="text-sm text-slate-500 mt-0.5">
                             {b.checkIn} &rarr; {b.checkOut} &bull; {b.nights} đêm &bull;{" "}
                             <span className="capitalize">{b.roomType}</span>

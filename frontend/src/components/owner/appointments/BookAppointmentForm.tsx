@@ -7,6 +7,8 @@ import { Select } from "../../ui/Select";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
 import { SlotPicker } from "../../ui/SlotPicker";
+import { BranchSelect } from "../../ui/BranchSelect";
+import type { BranchOption } from "../../../types/branch";
 
 export const OWNER_APPOINTMENT_SERVICES: { type: AppointmentType; label: string }[] = [
   { type: "general_checkup", label: "Khám tổng quát" },
@@ -32,6 +34,7 @@ interface BookAppointmentFormProps {
   onTimeChange: (value: string) => void;
   onOwnerNoteChange: (value: string) => void;
   onSubmit: () => void;
+  branch: { branches: BranchOption[]; value: string; onChange: (branchId: string) => void };
 }
 
 export function BookAppointmentForm({
@@ -49,6 +52,7 @@ export function BookAppointmentForm({
   onTimeChange,
   onOwnerNoteChange,
   onSubmit,
+  branch,
 }: BookAppointmentFormProps) {
   return (
     <div className="h-fit rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
@@ -66,6 +70,7 @@ export function BookAppointmentForm({
 
       <div className="space-y-4">
         <PetLookup label="Thú cưng" value={petId} onChange={onPetChange} />
+        <BranchSelect id="appointment-branch" branches={branch.branches} value={branch.value} onChange={branch.onChange} />
         <Select
           label="Dịch vụ"
           value={serviceType}
@@ -74,7 +79,7 @@ export function BookAppointmentForm({
         />
         <div className="grid gap-4 sm:grid-cols-2">
           <Input type="date" label="Ngày khám" value={date} onChange={(event) => onDateChange(event.target.value)} />
-          <SlotPicker label="Giờ khám" type={serviceType} date={date} value={time} onChange={onTimeChange} />
+          <SlotPicker label="Giờ khám" type={serviceType} date={date} value={time} onChange={onTimeChange} branchId={branch.value} />
         </div>
         <Textarea
           label="Ghi chú cho bác sĩ"

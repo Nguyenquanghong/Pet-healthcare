@@ -17,6 +17,7 @@ async function fixture(page:Page,role:'owner'|'admin'){
     if(url.pathname==='/api/auth/me')return json({user:{...owner,id:role==='owner'?owner.id:'p4-ui-admin',role}});
     if(url.pathname==='/api/bootstrap')return control.failRefresh?json({error:'Refresh unavailable'},503):json(state);
     if(url.pathname==='/api/notifications/unread-count')return json({unread:0,asOf:new Date().toISOString()});
+    if(url.pathname==='/api/branches')return json({items:[{id:'main',code:'MAIN',name:'Nippon Pet Care',address:null,phone:null,openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'}]});
     if(url.pathname==='/api/payments/options')return json({vnpayEnabled:false,bankTransfer:null});
     if(url.pathname==='/api/invoices/summary')return json({received:0,hotel:0,appointment:0,outstanding:0,paidCount:0,unpaidCount:0});
     if(url.pathname.startsWith('/api/operations/')){control.polls++;return json(control.failed?{operationId:'p4-ui-op',status:'failed',error:'Fixture definitive abort'}:control.pending?{operationId:'p4-ui-op',status:'pending'}:{operationId:'p4-ui-op',status:'succeeded',invoiceId:invoice.id,invoice});}

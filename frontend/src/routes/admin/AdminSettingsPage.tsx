@@ -2,9 +2,12 @@ import { Building, Clock, Database, Phone, ShieldCheck } from "lucide-react";
 import { AdminLayout } from "../../components/layout/admin/AdminLayout";
 import { useDashboard } from '../../services/useDashboard';
 import { QueryStatus } from '../../components/ui/QueryStatus';
+import { useSession } from '../../store/SessionContext';
+import { BranchManagementPanel } from './BranchManagementPanel';
 
 export function AdminSettingsPage() {
   const { core, clinic, summary } = useDashboard();
+  const canManageBranches = useSession().can('branch.manage');
   const metrics = [
     ["Chủ nuôi", summary.totals.owners ?? '—'],
     ["Thú cưng", summary.totals.pets ?? '—'],
@@ -49,6 +52,7 @@ export function AdminSettingsPage() {
           </div>
           <p className="mt-4 text-xs leading-5 text-slate-500">Việc reset hoặc seed dữ liệu chỉ được thực hiện bằng lệnh quản trị ở backend, không thao tác từ trình duyệt.</p>
         </section>
+        {canManageBranches && <BranchManagementPanel />}
       </div>
     </AdminLayout>
   );

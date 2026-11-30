@@ -20,6 +20,8 @@ import { InvoiceIssueForm } from "./InvoiceIssueForm";
 import { useSession } from "../../store/SessionContext";
 import { useSearchParams } from "react-router-dom";
 import { formatDate, formatDateTime } from "../../utils/date";
+import { branchName, useBranches } from "../../services/useBranches";
+import { BranchBadge, BranchFilter } from "../../components/ui/BranchSelect";
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = { cash: "Tiền mặt", bank_transfer: "Chuyển khoản", credit_card: "Thẻ", qr_code: "QR", vnpay: "VNPay" };
 
@@ -45,11 +47,13 @@ export function AdminBillingPage() {
 
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [branchFilter, setBranchFilter] = useState("all");
+  const { branches } = useBranches();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
   const [historyError, setHistoryError] = useState("");
-  const list = usePagedList<Invoice>("/invoices", { q: searchQuery, status: statusFilter });
+  const list = usePagedList<Invoice>("/invoices", { q: searchQuery, status: statusFilter, branchId: branchFilter });
   const lookup = usePagedList<Invoice>("/invoices", { bookingId: initialHotelBookingId ?? undefined }, Boolean(initialHotelBookingId));
   const invoices = list.items, setInvoices = list.setItems, loading = list.loading, loadError = list.error;
   const selectedInvoice = [...invoices, ...lookup.items].find(invoice => invoice.id === selectedId);
@@ -197,7 +201,8 @@ export function AdminBillingPage() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BranchFilter id="invoice-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} />
           {(["all", "paid", "unpaid"] as const).map((st) => (
             <button
               key={st}
@@ -254,6 +259,7 @@ export function AdminBillingPage() {
 
                     <td className="px-5 py-4 whitespace-nowrap text-xs font-semibold text-slate-700">
                       {inv.type === "appointment" ? "🏥 Dịch vụ khám" : "🏨 Lưu trú Khách sạn"}
+                      {" "}<BranchBadge name={branchName(branches, inv.branchId)} />
                     </td>
 
                     <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-600">

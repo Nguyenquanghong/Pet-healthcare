@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { main } from './dev-seed.mjs';
+import { main, MAIN_BRANCH, SECOND_BRANCH, SECOND_BRANCH_ROOMS } from './dev-seed.mjs';
 
 // Every refusal below happens before a database client exists, so these need no database.
 const refuses = async (env, args, pattern) => {
@@ -18,3 +18,11 @@ test('a database or API that is not on this machine is refused', async () => {
   await refuses({ DEV_SEED_DATABASE_URL: local, DEV_SEED_API_URL: 'https://pet.example.com' }, ['--mark'], /must point at this machine/);
 });
 test('an unknown argument is refused', () => refuses({ DEV_SEED_DATABASE_URL: local }, ['--force'], /Usage/));
+
+test('the second branch is a valid slug with the default room capacities of main', () => {
+  assert.equal(MAIN_BRANCH, 'main');
+  assert.match(SECOND_BRANCH.id, /^[a-z0-9-]{2,40}$/);
+  assert.notEqual(SECOND_BRANCH.id, MAIN_BRANCH);
+  assert.equal(SECOND_BRANCH.code, 'CN2');
+  assert.deepEqual(SECOND_BRANCH_ROOMS, { standard: 10, deluxe: 5, vip: 2 });
+});

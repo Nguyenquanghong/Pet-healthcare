@@ -5,7 +5,9 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
   const capacities = [{ roomType: 'standard', capacity: 10 }, { roomType: 'deluxe', capacity: 5 }, { roomType: 'vip', capacity: 2 }]
     .map(row => ({ ...row, updatedAt: '2026-10-23T00:00:00.000Z' }));
-  const state = { reads: 0, puts: [] as Array<{ roomType: string; capacity: number }> };
+  const state = { reads: 0, branchReads: 0, queries: [] as string[], puts: [] as Array<{ roomType: string; capacity: number; branchId?: string }> };
+  const branch = (id: string, name: string) => ({ id, code: id.toUpperCase(), name, address: null, phone: null, openingHours: null, isActive: true,
+    createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' });
   const empty = { items: [], pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 }, counts: {},
     related: { owners: [], pets: [], appointments: [], hotelBookings: [], medicalRecords: [], medicalImages: [], dailyCareNotes: [], notifications: [], invoices: [] } };
   const permissions = role === 'admin' ? ['booking.manage', 'hotel.capacity.manage'] : ['booking.manage'];
@@ -15,11 +17,13 @@ async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
     if (path === '/api/auth/me') return json({ user: { id: role + '-1', role, fullName: 'Capacity ' + role, phone: '', permissions } });
     if (path === '/api/notifications/unread-count') return json({ unread: 0, asOf: new Date().toISOString() });
     if (path === '/api/hotel-bookings' || path === '/api/invoices') return json(empty);
-    if (path === '/api/hotel-capacity') { state.reads++; return json({ items: capacities }); }
+    // Guardrail 7: the page reads the branch list only once the panel opens or the branch filter is used.
+    if (path === '/api/branches' && request.method() === 'GET') { state.branchReads++; return json({ items: [branch('main', 'Nippon Pet Care'), branch('cn2', 'Chi nhánh 2')] }); }
+    if (path === '/api/hotel-capacity') { state.reads++; state.queries.push(new URL(request.url()).search); return json({ items: capacities }); }
     const put = /^\/api\/hotel-capacity\/(\w+)$/.exec(path);
     if (put && request.method() === 'PUT') {
-      const { capacity } = request.postDataJSON() as { capacity: number };
-      state.puts.push({ roomType: put[1], capacity });
+      const { capacity, ...rest } = request.postDataJSON() as { capacity: number; branchId?: string };
+      state.puts.push({ roomType: put[1], capacity, ...rest });
       if (capacity === 0) return json({ error: 'Không thể giảm sức chứa xuống dưới số phòng đã đặt của các đêm tới.' }, 409);
       const row = capacities.find(item => item.roomType === put[1])!; row.capacity = capacity;
       return json({ capacity: row });
@@ -36,10 +40,12 @@ async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
 test('admin opens the capacity panel on demand, saves a change and sees the 409 refusal', async ({ context }) => {
   const { page, state, panel } = await fixture(context, 'admin');
   expect(state.reads).toBe(0);
+  expect(state.branchReads).toBe(0);
   await page.getByText('Sức chứa phòng theo loại (mỗi đêm)').click();
   const vip = page.getByLabel('Sức chứa VIP');
   await expect(vip).toHaveValue('2');
   expect(state.reads).toBe(1);
+  await expect.poll(() => state.branchReads).toBe(1);
   await vip.fill('3');
   await panel.getByRole('button', { name: 'Lưu', exact: true }).nth(2).click();
   await expect(page.getByText('Đã lưu: VIP còn 3 phòng mỗi đêm, áp dụng từ hôm nay.')).toBeVisible();
@@ -47,6 +53,21 @@ test('admin opens the capacity panel on demand, saves a change and sees the 409 
   await panel.getByRole('button', { name: 'Lưu', exact: true }).nth(2).click();
   await expect(page.getByRole('alert').filter({ hasText: 'dưới số phòng đã đặt' })).toBeVisible();
   expect(state.puts).toEqual([{ roomType: 'vip', capacity: 3 }, { roomType: 'vip', capacity: 0 }]);
+  expect(state.queries).toEqual(['']);
+});
+
+test('admin switches the capacity panel to another branch and saves with its branchId', async ({ context }) => {
+  const { page, state, panel } = await fixture(context, 'admin');
+  expect(state.reads).toBe(0);
+  expect(state.branchReads).toBe(0);
+  await page.getByText('Sức chứa phòng theo loại (mỗi đêm)').click();
+  await expect(page.getByLabel('Sức chứa VIP')).toHaveValue('2');
+  await panel.getByLabel('Chi nhánh áp dụng').selectOption('cn2');
+  await expect.poll(() => state.queries).toEqual(['', '?branchId=cn2']);
+  await page.getByLabel('Sức chứa Deluxe').fill('6');
+  await panel.getByRole('button', { name: 'Lưu', exact: true }).nth(1).click();
+  await expect(page.getByText('Đã lưu: Deluxe còn 6 phòng mỗi đêm, áp dụng từ hôm nay.')).toBeVisible();
+  expect(state.puts).toEqual([{ roomType: 'deluxe', capacity: 6, branchId: 'cn2' }]);
 });
 
 test('staff see capacities read-only and cannot save', async ({ context }) => {
@@ -56,4 +77,15 @@ test('staff see capacities read-only and cannot save', async ({ context }) => {
   await expect(page.getByLabel('Sức chứa Standard')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Lưu', exact: true })).toHaveCount(0);
   expect(state.puts).toEqual([]);
+});
+
+test('the hotel branch filter loads the branch list on first use, not on page load', async ({ context }) => {
+  const { page, state } = await fixture(context, 'staff');
+  const filter = page.getByLabel('Chi nhánh:');
+  await expect(filter.locator('option')).toHaveText(['Tất cả chi nhánh', 'Nippon Pet Care — Cơ sở chính']);
+  expect(state.branchReads).toBe(0);
+  await filter.focus();
+  await expect(filter.locator('option')).toHaveText(['Tất cả chi nhánh', 'Nippon Pet Care', 'Chi nhánh 2']);
+  expect(state.branchReads).toBe(1);
+  expect(state.reads).toBe(0);
 });

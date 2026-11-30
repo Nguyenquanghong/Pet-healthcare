@@ -16,6 +16,8 @@ async function fixture(page:Page,role:'owner'|'admin'='owner'){
     if(url.pathname==='/api/auth/me')return json({user:{...owner,role}});
     if(url.pathname==='/api/bootstrap')return control.failRefresh?json({error:'Refresh fixture unavailable'},503):json(state);
     if(url.pathname==='/api/notifications/unread-count')return json({unread:0,asOf:new Date().toISOString()});
+    // An empty branch list: the forms fall back to the main branch and stay usable.
+    if(url.pathname==='/api/branches')return json({items:[]});
     if(url.pathname==='/api/doctors')return json({items:[doctor]});
     if(url.pathname==='/api/appointments/availability'){const type=url.searchParams.get('type')??'',spa=type.startsWith('spa_');return json({type,date:url.searchParams.get('date'),resourceGroup:spa?'spa':'exam',durationMinutes:spa?90:30,slots:(spa?['09:00','10:30']:['09:00','09:30']).map(time=>({time,remaining:control.full.includes(time)?0:2,past:false,available:!control.full.includes(time)}))});}
     if(req.method()==='GET'){if(control.failRefresh&&url.pathname.startsWith('/api/medical-records'))return json({error:'Refresh fixture unavailable'},503);const items=url.pathname==='/api/pets'?[pet]:url.pathname==='/api/owners'?[owner]:url.pathname==='/api/medical-records'?control.records:[];return json({items,pagination:{page:1,pageSize:20,total:items.length,totalPages:1},counts:{},related:{pets:[pet],owners:[owner],appointments:[]}});}
@@ -30,7 +32,7 @@ async function fixture(page:Page,role:'owner'|'admin'='owner'){
 for(const spa of [false,true])test(`${spa?'Spa':'exam'} form preserves key through response loss and locks an in-flight submit`,async({page})=>{
   const api=await fixture(page);await page.goto(spa?'/owner/spa-booking':'/owner/appointments');
   const name=spa?'Gửi yêu cầu đặt Spa':'Gửi yêu cầu đặt lịch',submit=page.getByRole('button',{name,exact:true});await expect(submit).toBeEnabled();await submit.click();await expect.poll(()=>api.sends.length).toBe(1);await expect(submit).toBeEnabled();
-  api.hold=true;await submit.click();await expect.poll(()=>api.sends.length).toBe(2);await expect(page.getByRole('button',{name:'Đang gửi yêu cầu...',exact:true})).toBeDisabled();expect(api.sends[0].key).toMatch(/^[0-9a-f-]{36}$/);expect(api.sends[1]).toEqual(api.sends[0]);api.release();
+  api.hold=true;await submit.click();await expect.poll(()=>api.sends.length).toBe(2);await expect(page.getByRole('button',{name:'Đang gửi yêu cầu...',exact:true})).toBeDisabled();expect(api.sends[0].key).toMatch(/^[0-9a-f-]{36}$/);expect(api.sends[0].body.branchId).toBe('main');expect(api.sends[1]).toEqual(api.sends[0]);api.release();
   await expect(page.getByText(spa?'Yêu cầu Spa đã được gửi và đang chờ xác nhận.':'Đã gửi yêu cầu đặt lịch! Admin sẽ xác nhận sớm.',{exact:true})).toBeVisible();
 });
 test('medical form retries same intent; saved record with refresh failure closes create form and reports saved',async({page})=>{
