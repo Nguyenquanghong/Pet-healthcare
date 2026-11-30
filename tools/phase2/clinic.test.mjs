@@ -25,6 +25,8 @@ import {blobTestEnv} from './blob-test.mjs';
 import {blobStoreFromEnv} from '../../services/clinic/dist/infrastructure/blob/blobStore.js';
 import {drainBlobCleanup,imageRetentionMs} from '../../services/clinic/dist/infrastructure/blob/blobCleanup.js';
 import {liftAppointmentCapacity} from './appointment-capacity.mjs';
+import {ClinicActivityQueries} from '../../services/clinic/dist/infrastructure/queries/clinicActivity.js';
+import {parseActivityFilter} from '../../services/clinic/dist/application/queries/clinicActivity.js';
 
 assert.equal(process.env.PHASE2_TEST_CONFIRM,'pet-phase2-p1-test','Use guarded phase2:test:clinic');
 Object.assign(process.env,blobTestEnv);// spawned Clinic processes use the dedicated test bucket
@@ -421,4 +423,68 @@ test('classifier on real Prisma errors: a raw-query deadlock, serialization fail
   for(const state of ['42601','23505']){const error=await raise(state);assert.equal(error.meta.code,state);assert.equal(isTransientFailure(error),false,state);}
   const syntax=await clinic.$queryRawUnsafe('SELEC 1').then(()=>assert.fail('parsed'),e=>e);
   assert.equal(syntax.meta.code,'42601');assert.equal(isTransientFailure(syntax),false);
+});
+
+// M1 multi-branch invariants (phase2-plan/multi-clinic-expansion-spec.md §4 M1.5), on the real Core + two Clinic processes.
+// Own pets and an own day, so the slots the other tests booked never interfere.
+test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the request identity, immutable branch_id, inactive branch without a breaker trip, activity per branch',async()=>{
+  const cn='mb-'+run.slice(0,8),off='mb-off-'+run.slice(0,8),ghost='mb-none-'+run.slice(0,8),branchName='Chi nhánh '+run;
+  const day=new Date(Date.now()+7*3600000+3*86400000).toISOString().slice(0,10);
+  const petA=await core.pet.create({data:{ownerId:owner,name:'M1 A '+run,species:'dog',allergies:[]}}),petB=await core.pet.create({data:{ownerId:other,name:'M1 B '+run,species:'cat',allergies:[]}});
+  const visit=(petId,time,extras={})=>({petId,type:'vaccination',date:day,time,serviceName:'M1 '+run,...extras});
+  const book=(petId,time,extras={},{key=randomUUID(),token=tokens.admin,base}={})=>request('/api/appointments',{method:'POST',token,key,body:visit(petId,time,extras),...(base?{base}:{})});
+  status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:cn,code:cn.toUpperCase(),name:branchName}}),201);
+  status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:off,code:off.toUpperCase(),name:'Tạm ngừng '+run,isActive:false}}),201);
+  status(await request('/api/branches',{method:'POST',token:tokens.owner,body:{id:'mb-x-'+run.slice(0,8),code:'X'+run.slice(0,6),name:'x'}}),403);
+  const visible=status(await request('/api/branches'),200).items.map(b=>b.id);assert.ok(visible.includes(cn)&&visible.includes('main'));assert.ok(!visible.includes(off),'owners see active branches only');
+  // 1. Main full at 11:00 (rabies-day rush): the other branch still books the same slot.
+  const mine=status(await book(petA.id,'11:00',{},{token:tokens.owner}),201).appointment;assert.equal(mine.branchId,'main');assert.equal(mine.clinicName,'Nippon Pet Care');
+  const slot=new Date(day+'T11:00:00+07:00');
+  await clinic.$executeRaw`UPDATE appointment_slot_usage SET capacity=booked WHERE branch_id='main' AND resource_group='exam' AND slot_start=${slot}`;
+  assert.equal(status(await book(petB.id,'11:00'),409).code,'APPOINTMENT_SLOT_FULL');
+  const there=status(await book(petB.id,'11:00',{branchId:cn}),201).appointment;assert.equal(there.branchId,cn);assert.equal(there.clinicName,branchName);
+  const free=async branch=>status(await request(`/api/appointments/availability?type=vaccination&date=${day}${branch?'&branchId='+branch:''}`),200).slots.find(s=>s.time==='11:00').remaining;
+  assert.equal(await free(),0);assert.ok(await free(cn)>0,'a full main never blocks another branch');
+  // 2. Pets stay chain-wide: the same pet at the same time in another branch is refused.
+  assert.equal(status(await book(petA.id,'11:00',{branchId:cn},{token:tokens.owner}),409).code,'APPOINTMENT_PET_OVERLAP');
+  // 3. The branch is part of the request identity: the same Idempotency-Key for another branch is a conflict; main replays.
+  const key=randomUUID(),first=status(await book(petA.id,'13:00',{},{key,token:tokens.owner}),201).appointment;
+  assert.equal(status(await book(petA.id,'13:00',{branchId:'main'},{key,token:tokens.owner}),201).appointment.id,first.id);
+  status(await book(petA.id,'13:00',{branchId:cn},{key,token:tokens.owner}),409);
+  // 4. branch_id never changes, whoever writes.
+  await assert.rejects(clinic.$executeRaw`UPDATE appointments SET branch_id='main' WHERE id=${there.id}`,/BRANCH_IMMUTABLE/);
+  // 5. Inactive (409) and unknown (404) branches are Clinic's answers: Core said 200, so the breaker never opens.
+  for(let i=0;i<7;i++){
+    status(await book(petA.id,'14:00',{branchId:off},{base:bases[0]}),409);
+    status(await book(petA.id,'14:00',{branchId:ghost},{base:bases[0]}),404);
+  }
+  status(await request(`/api/appointments/availability?type=vaccination&date=${day}&branchId=${off}`,{base:bases[0]}),409);
+  status(await book(petA.id,'14:00',{branchId:'Bad Branch'},{base:bases[0]}),422);
+  status(await request('/api/appointments?pageSize=1',{base:bases[0]}),200);
+  status(await book(petA.id,'14:00',{},{base:bases[0]}),201);
+  // 6. Lists and the activity read filter by branch; a cached activity snapshot is never shared by two branches.
+  assert.deepEqual(status(await request(`/api/appointments?branchId=${cn}&pageSize=100`,{token:tokens.admin}),200).items.map(a=>a.id),[there.id]);
+  const activity=new ClinicActivityQueries(clinic,'cached');
+  const total=async b=>(await activity.read(parseActivityFilter({from:day,to:day,...(b?{branchId:b}:{})}))).current.total;
+  const atCn=await total(cn),atMain=await total('main'),all=await total();
+  assert.equal(atCn,1,'only the one appointment of the branch');assert.ok(atMain>=3,'main is not served the branch snapshot');
+  assert.ok(all>=atMain+atCn,'no filter counts every branch');assert.equal(await total(cn),1);
+  // 7. Hotel (Core): a full branch for the Tết nights never blocks another; one pet, one active stay chain-wide.
+  const at=n=>new Date(Date.now()+7*3600000+n*86400000).toISOString().slice(0,10);
+  status(await request('/api/hotel-capacity/vip',{method:'PUT',token:tokens.admin,body:{capacity:1,branchId:cn}}),200);
+  status(await request(`/api/hotel-capacity?branchId=${ghost}`,{token:tokens.admin}),404);
+  const stay=(petId,branchId,{requestKey=randomUUID().replaceAll('-',''),from=at(40),to=at(42)}={})=>request('/api/hotel-bookings',{method:'POST',token:tokens.admin,key:requestKey,body:{petId,checkIn:from,checkOut:to,roomType:'vip',...(branchId?{branchId}:{})}});
+  const held=status(await stay(petA.id,cn),201).booking;assert.equal(held.branchId,cn);
+  status(await stay(petB.id,cn),409);
+  assert.equal(status(await stay(petB.id),201).booking.branchId,'main','the other branch still has rooms');
+  status(await stay(petA.id),409);status(await stay(petA.id,off),409);status(await stay(petA.id,ghost),404);
+  const hotelKey=randomUUID().replaceAll('-','');
+  status(await stay(petA.id,undefined,{requestKey:hotelKey,from:at(60),to:at(61)}),201);
+  status(await stay(petA.id,cn,{requestKey:hotelKey,from:at(60),to:at(61)}),409);
+  await assert.rejects(core.$executeRaw`UPDATE hotel_bookings SET branch_id='main' WHERE id=${held.id}`,/BRANCH_IMMUTABLE/);
+  // 8. The invoice of a stay keeps the stay's branch and cannot move.
+  await core.hotelBooking.update({where:{id:held.id},data:{status:'in_stay'}});
+  const invoice=status(await request('/api/invoices',{method:'POST',token:tokens.admin,body:{type:'hotel_booking',relatedId:held.id}}),201).invoice;assert.equal(invoice.branchId,cn);
+  await assert.rejects(core.$executeRaw`UPDATE invoices SET branch_id='main' WHERE id=${invoice.id}`,/BRANCH_IMMUTABLE/);
+  assert.ok(status(await request(`/api/invoices?branchId=${cn}`,{token:tokens.admin}),200).items.some(i=>i.id===invoice.id));
 });

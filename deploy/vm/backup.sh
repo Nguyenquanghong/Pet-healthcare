@@ -49,7 +49,7 @@ T0=$(date +%s)
 count() { compose exec -T "$1" psql -U "$2" -d "$3" -tAc "SELECT json_object_agg(t, n) FROM (VALUES $4) v(t, n)"; }
 counts() {
   echo '{"core":'
-  count postgres nipopeto nipopeto "('users',(SELECT count(*) FROM users)),('pets',(SELECT count(*) FROM pets)),('hotel_bookings',(SELECT count(*) FROM hotel_bookings)),('invoices',(SELECT count(*) FROM invoices))"
+  count postgres nipopeto nipopeto "('branches',(SELECT count(*) FROM branches)),('users',(SELECT count(*) FROM users)),('pets',(SELECT count(*) FROM pets)),('hotel_bookings',(SELECT count(*) FROM hotel_bookings)),('invoices',(SELECT count(*) FROM invoices))"
   echo ',"clinic":'
   count clinic-postgres clinic nipopeto_clinic "('appointments',(SELECT count(*) FROM appointments)),('medical_records',(SELECT count(*) FROM medical_records)),('medical_images',(SELECT count(*) FROM medical_images))"
   echo ',"notification":'

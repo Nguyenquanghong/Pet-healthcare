@@ -50,7 +50,7 @@ restore() { # name db user tables...
   done
   docker rm -f "$c" >/dev/null 2>&1 || true
 }
-restore core nipopeto nipopeto users pets hotel_bookings invoices
+restore core nipopeto nipopeto branches users pets hotel_bookings invoices
 restore clinic nipopeto_clinic clinic appointments medical_records medical_images
 restore notification nipopeto_notification notification notifications
 SECONDS_DB=$(( $(date +%s) - T0 ))

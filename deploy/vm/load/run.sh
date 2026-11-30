@@ -121,14 +121,14 @@ if [ "$SCENARIO" = tet ]; then
   NIGHTS_SQL="ARRAY['${TET_NIGHTS//,/\',\'}']::date[]"
   ACTIVE="('pending','confirmed','in_stay')"
   q() { compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "$1"; }
-  q "SELECT room_type, night, booked, capacity FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL) ORDER BY night, room_type" > "$OUT/tet-nights.txt"
+  q "SELECT room_type, night, booked, capacity FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL) ORDER BY night, room_type" > "$OUT/tet-nights.txt"
   OVER=$(q "SELECT count(*) FROM hotel_room_nights WHERE booked > capacity")
-  ROWS=$(q "SELECT count(*) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
-  NOT_FULL=$(q "SELECT count(*) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL) AND booked < capacity")
-  DRIFT=$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.room_type = n.room_type AND b.status IN $ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")
+  ROWS=$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
+  NOT_FULL=$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL) AND booked < capacity")
+  DRIFT=$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.branch_id = 'main' AND n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.branch_id = n.branch_id AND b.room_type = n.room_type AND b.status IN $ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")
   DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM hotel_bookings WHERE status IN $ACTIVE AND check_in = ANY($NIGHTS_SQL) GROUP BY pet_id HAVING count(*) > 1) x")
-  BOOKED=$(q "SELECT coalesce(sum(booked), 0) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
-  CAPACITY=$(q "SELECT coalesce(sum(capacity), 0) FROM hotel_room_nights WHERE night = ANY($NIGHTS_SQL)")
+  BOOKED=$(q "SELECT coalesce(sum(booked), 0) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
+  CAPACITY=$(q "SELECT coalesce(sum(capacity), 0) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
   {
     verdict "no room-night above capacity (the database enforces it)" "$OVER" 0
     verdict "trigger count equals active bookings (the database enforces it)" "$DRIFT" 0
@@ -159,13 +159,13 @@ if [ "$SCENARIO" = vaccine ]; then
   q() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
   ON_DAY="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$VAX_DAY'"
   ACTIVE="status NOT IN ('cancelled', 'no_show')"
-  q "SELECT to_char(slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'), booked, capacity FROM appointment_slot_usage WHERE $ON_DAY ORDER BY slot_start" > "$OUT/vaccine-slots.txt"
+  q "SELECT to_char(slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'), booked, capacity FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY ORDER BY slot_start" > "$OUT/vaccine-slots.txt"
   OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
-  ROWS=$(q "SELECT count(*) FROM appointment_slot_usage WHERE $ON_DAY")
-  NOT_FULL=$(q "SELECT count(*) FROM appointment_slot_usage WHERE $ON_DAY AND booked < capacity")
-  DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
+  ROWS=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY")
+  NOT_FULL=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY AND booked < capacity")
+  DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE u.branch_id = 'main' AND $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.branch_id = u.branch_id AND a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
   DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM appointments WHERE $ACTIVE AND appointment_date = DATE '$VAX_DAY' GROUP BY pet_id HAVING count(*) > 1) x")
-  TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE $ON_DAY")
+  TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY")
   {
     verdict "no slot above capacity (the database enforces it)" "$OVER" 0
     verdict "trigger count equals active appointments (the database enforces it)" "$DRIFT" 0
