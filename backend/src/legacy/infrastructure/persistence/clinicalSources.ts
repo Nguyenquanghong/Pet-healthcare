@@ -24,6 +24,7 @@ export const appointmentInvoiceSource: AppointmentInvoiceSource = async (tx, id)
         status: item.status,
         description: item.serviceName,
         serviceType: item.type,
+        branchId: item.branchId,
       }
     : null;
 };
@@ -49,6 +50,7 @@ export const clinicalListSource: ClinicalListSource = {
         ...owner,
         ...identity,
         ...(query.date ? { appointmentDate: new Date(`${query.date}T00:00:00Z`) } : {}),
+        ...(query.branchId ? { branchId: query.branchId } : {}),
         ...(query.category
           ? { type: query.category === 'spa' ? { in: [...spaTypes] } : { notIn: [...spaTypes] } }
           : {}),

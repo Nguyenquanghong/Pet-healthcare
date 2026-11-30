@@ -13,7 +13,7 @@ export function createHotelCapacityRouter(service: HotelCapacityService) {
 
   router.get('/', async (req, res) => {
     try {
-      res.json({ items: (await service.list(req.auth!)).map(dto) });
+      res.json({ items: (await service.list(req.auth!, req.query.branchId)).map(dto) });
     } catch (error) {
       failure(res, error);
     }

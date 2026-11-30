@@ -162,6 +162,8 @@ export interface ApiSchemas {
     updatedAt: string;
     /** P01: the actions this viewer may try, from the booking lifecycle table and the viewer's permissions. Guards over linked data (medical record, invoice, care note) are not evaluated, so the server can still answer 409. */
     allowedActions: ApiSchemas["BookingAction"][];
+    /** M1: the branch of the stay (immutable). */
+    branchId?: string;
   };
   CareNote: {
     id: string;
@@ -225,6 +227,8 @@ export interface ApiSchemas {
     sourceSnapshot?: ApiSchemas["BillingSourceSnapshot"] | null;
     createdAt: string;
     updatedAt: string;
+    /** M1: the branch that issued the invoice (immutable). */
+    branchId?: string;
   };
   InvoiceItem: {
     id: string;
@@ -432,6 +436,8 @@ export interface ApiSchemas {
     roomType?: string;
     serviceKeys?: ApiSchemas["String"][];
     ownerNote?: string;
+    /** M1: optional; main when absent. 404 unknown, 409 inactive. */
+    branchId?: string;
   };
   CareNoteInput: {
     note: string;
@@ -760,5 +766,33 @@ export interface ApiSchemas {
     accountNumber: string;
     accountHolder: string;
     isDemo: boolean;
+  };
+  Branch: {
+    id: string;
+    code: string;
+    name: string;
+    address: string | null;
+    phone: string | null;
+    openingHours: string | null;
+    isActive: boolean;
+    createdAt: string;
+    updatedAt: string;
+  };
+  BranchInput: {
+    id: string;
+    code: string;
+    name: string;
+    address?: string | null;
+    phone?: string | null;
+    openingHours?: string | null;
+    isActive?: boolean;
+  };
+  BranchPatch: {
+    code?: string;
+    name?: string;
+    address?: string | null;
+    phone?: string | null;
+    openingHours?: string | null;
+    isActive?: boolean;
   };
 }

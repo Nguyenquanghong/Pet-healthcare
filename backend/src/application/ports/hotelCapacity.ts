@@ -6,4 +6,5 @@ export interface HotelCapacityRepository {
   // Sets the type's capacity and that of every night from `from` on, in one
   // transaction; 409 when one of those nights already holds more stays.
   set(roomType: string, capacity: number, from: Date, branchId?: string): Promise<RoomCapacityValue>;
+  branchExists(id: string): Promise<boolean>;
 }

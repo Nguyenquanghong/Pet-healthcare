@@ -56,9 +56,12 @@ export type InvoiceSource = {
   description: string;
   amount?: number;
   serviceType?: string;
+  // M1: the branch of the source (hotel booking or legacy appointment); the invoice keeps it.
+  branchId?: string;
 };
 export type InvoiceCreateData = {
   type: InvoiceType;
+  branchId: string;
   ownerId: string;
   petId: string;
   appointmentId: string | null;

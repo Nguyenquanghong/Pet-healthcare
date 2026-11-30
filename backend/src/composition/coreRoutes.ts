@@ -63,6 +63,9 @@ import { createHotelBookingsRouter } from '../routes/hotelBookings.js';
 import { createHotelCapacityRouter } from '../routes/hotelCapacity.js';
 import { HotelCapacityService } from '../application/services/hotelCapacity.js';
 import { PrismaHotelCapacityRepository } from '../infrastructure/persistence/hotelCapacityRepository.js';
+import { createBranchesRouter } from '../routes/branches.js';
+import { BranchesService } from '../application/services/branches.js';
+import { PrismaBranchRepository } from '../infrastructure/persistence/branchRepository.js';
 import { createInvoicesRouter } from '../routes/invoices.js';
 import { createPetsRouter } from '../routes/pets.js';
 import { createOwnersRouter } from '../routes/owners.js';
@@ -187,6 +190,8 @@ export function mountCoreRoutes(app: Express, client: PrismaClient, { clinical, 
     requireAuth,
     createHotelCapacityRouter(new HotelCapacityService(new PrismaHotelCapacityRepository(client))),
   );
+  // M1 multi-branch: after requireAuth, like every other Core resource (no exception in currentAccount).
+  app.use('/api/branches', requireAuth, createBranchesRouter(new BranchesService(new PrismaBranchRepository(client))));
   if (monolith && clinical)
     app.use(
       '/api/notifications',

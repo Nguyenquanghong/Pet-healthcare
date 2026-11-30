@@ -9,6 +9,9 @@ export class PrismaHotelCapacityRepository implements HotelCapacityRepository {
   list(branchId = 'main') {
     return this.client.hotelRoomCapacity.findMany({ where: { branchId }, orderBy: { roomType: 'asc' } });
   }
+  async branchExists(id: string) {
+    return (await this.client.branch.count({ where: { id } })) > 0;
+  }
   async set(roomType: string, capacity: number, from: Date, branchId = 'main') {
     try {
       return await this.client.$transaction(async tx => {

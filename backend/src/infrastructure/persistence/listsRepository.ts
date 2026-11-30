@@ -132,6 +132,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.roomType ? { roomType: query.roomType as RoomType } : {}),
+      ...(query.branchId ? { branchId: query.branchId } : {}),
       ...(query.mode === 'unbilled' ? { status: { in: ['in_stay', 'checked_out'] }, invoices: { none: {} } } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('id')] } : {}),
     };
@@ -160,6 +161,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.bookingId ? { hotelBookingId: query.bookingId } : {}),
+      ...(query.branchId ? { branchId: query.branchId } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('invoiceCode'), text('transferCode'), text('id')] } : {}),
     };
     const where = { ...base, ...(query.status ? { paymentStatus: query.status as PaymentStatus } : {}) };
@@ -221,7 +223,7 @@ export class PrismaListsRepository implements ListsRepository {
       orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
     });
   }
-  async billingFigures(month?: string) {
+  async billingFigures(month?: string, branchId?: string) {
     let range: { gte: Date; lt: Date } | undefined;
     if (month) {
       const [year, number] = month.split('-').map(Number);
@@ -234,12 +236,12 @@ export class PrismaListsRepository implements ListsRepository {
       async tx => {
         const paid = await tx.invoice.groupBy({
           by: ['type'],
-          where: { paymentStatus: 'paid', ...(range ? { paidAt: range } : {}) },
+          where: { paymentStatus: 'paid', ...(range ? { paidAt: range } : {}), ...(branchId ? { branchId } : {}) },
           _sum: { totalAmount: true },
           _count: true,
         });
         const unpaid = await tx.invoice.aggregate({
-          where: { paymentStatus: 'unpaid', ...(range ? { issuedAt: range } : {}) },
+          where: { paymentStatus: 'unpaid', ...(range ? { issuedAt: range } : {}), ...(branchId ? { branchId } : {}) },
           _sum: { totalAmount: true },
           _count: true,
         });

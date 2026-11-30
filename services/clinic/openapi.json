@@ -673,6 +673,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "409": {
             "description": "Stale expectedRevision",
             "content": {
@@ -682,9 +685,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -721,6 +721,9 @@
           "204": {
             "description": "No content"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "409": {
             "description": "Stale expectedRevision",
             "content": {
@@ -730,9 +733,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -907,10 +907,10 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
-          "default": {
+          "404": {
             "$ref": "#/components/responses/ApiError"
           },
-          "404": {
+          "default": {
             "$ref": "#/components/responses/ApiError"
           }
         },
@@ -2632,6 +2632,11 @@
             "items": {
               "$ref": "#/components/schemas/BookingAction"
             }
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch of the stay (immutable)."
           }
         },
         "required": [
@@ -2928,6 +2933,11 @@
             ],
             "nullable": true,
             "description": "Appointment fee source frozen at issue time (Phase 2); null for hotel and legacy invoices."
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch that issued the invoice (immutable)."
           }
         },
         "required": [
@@ -3824,6 +3834,11 @@
           },
           "ownerNote": {
             "type": "string"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; main when absent. 404 unknown, 409 inactive."
           }
         },
         "required": [

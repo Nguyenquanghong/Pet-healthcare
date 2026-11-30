@@ -35,6 +35,8 @@ const core=[ // [permission, method, path, body?]
   ['hotel.care-note.write','POST',`/api/hotel-bookings/${id}/care-notes`,{note:'fixture'}],
   ['booking.manage','GET','/api/hotel-capacity'],
   ['hotel.capacity.manage','PUT','/api/hotel-capacity/standard',{capacity:10}],
+  ['branch.manage','POST','/api/branches',{id:'cn-probe',code:'PROBE',name:'Probe branch'}],
+  ['branch.manage','PATCH','/api/branches/cn-probe',{name:'Probe branch'}],
   ['billing.manage','POST','/api/invoices',{type:'appointment',relatedId:id}],
   ['billing.manage','PATCH',`/api/invoices/${id}/pay`,{paymentMethod:'cash'}],
   ['billing.manage','POST',`/api/invoices/${id}/transfer-reject`,{reason:'fixture'}],

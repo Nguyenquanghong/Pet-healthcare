@@ -62,6 +62,8 @@ export type AppointmentInvoiceData = {
   ownerId: string;
   petId: string;
   appointmentId: string;
+  // M1: snapshot.branchId, or main for a snapshot stored before multi-branch.
+  branchId: string;
   sourceSnapshot: BillingSourceSnapshot;
   items: InvoiceLine[];
 };

@@ -52,6 +52,7 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
+    hotel: OwnerScope & { branchId?: string },
   ) {
     const [
       owners,
@@ -72,14 +73,14 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
       tx.user.count({ where: isAdmin ? { role: 'owner' } : { id: ownerId } }),
       tx.pet.count({ where: own }),
       this.clinical ? this.clinical.appointmentCount(tx, own) : Promise.resolve(0),
-      tx.hotelBooking.count({ where: own }),
+      tx.hotelBooking.count({ where: hotel }),
       this.clinical ? this.clinical.medicalCount(tx, own) : Promise.resolve(0),
       this.clinical ? this.clinical.imageCount(tx, ownerId, own) : Promise.resolve(0),
       tx.dailyCareNote.count({ where: ownerId ? { booking: own, visibleToOwner: true } : {} }),
       this.notifications ? this.notifications.count(tx, notificationsWhere) : Promise.resolve(0),
       tx.pet.groupBy({ by: ['species'], where: own, _count: true }),
       this.clinical ? this.clinical.appointmentStatus(tx, own) : Promise.resolve([]),
-      tx.hotelBooking.groupBy({ by: ['status'], where: own, _count: true }),
+      tx.hotelBooking.groupBy({ by: ['status'], where: hotel, _count: true }),
       this.notifications ? this.notifications.types(tx, notificationsWhere) : Promise.resolve([]),
       this.notifications ? this.notifications.hotelUpdates(tx, notificationsWhere) : Promise.resolve(0),
       this.clinical ? this.clinical.todayCount(tx, own, today) : Promise.resolve(0),
@@ -111,18 +112,19 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
+    hotel: OwnerScope & { branchId?: string },
   ) {
     if (isAdmin) {
       const [todayRows, pendingRows] = this.clinical ? await this.clinical.adminAppointments(tx, today) : [[], []];
       data.appointments = [...new Map([...todayRows, ...pendingRows].map(row => [row.id, row])).values()];
       const [pending, active] = await Promise.all([
         tx.hotelBooking.findMany({
-          where: { status: 'pending' },
+          where: { ...hotel, status: 'pending' },
           take: 5,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
         tx.hotelBooking.findMany({
-          where: { status: 'in_stay' },
+          where: { ...hotel, status: 'in_stay' },
           take: 5,
           orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
         }),
@@ -131,7 +133,7 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     } else {
       if (this.clinical) data.appointments = await this.clinical.ownerAppointments(tx, own, today);
       data.hotelBookings = await tx.hotelBooking.findMany({
-        where: { ...own, status: { in: ['in_stay', 'confirmed'] } },
+        where: { ...hotel, status: { in: ['in_stay', 'confirmed'] } },
         take: 5,
         orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
       });
@@ -149,11 +151,13 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
         include: { pets: { select: { id: true }, take: 0 } },
       });
   }
-  async load(isAdmin: boolean, ownerId?: string, view: 'session' | 'dashboard' = 'session') {
+  // M1: `branchId` narrows the hotel figures and rows of the dashboard to one branch; owners and pets stay chain-wide.
+  async load(isAdmin: boolean, ownerId?: string, view: 'session' | 'dashboard' = 'session', branchId?: string) {
     return this.client.$transaction(
       async tx => {
         const data = emptyListData();
         const own = ownerId ? { ownerId } : {};
+        const hotel = branchId ? { ...own, branchId } : own;
         const notificationsWhere = isAdmin ? { recipientRole: 'admin' } : { recipientOwnerId: ownerId! };
         const summary: BootstrapSummary = {
           totals: {
@@ -188,8 +192,8 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
         }
         if (view === 'dashboard') {
           const today = new Date(`${todayInVietnam()}T00:00:00Z`);
-          await this.dashboardTotals(tx, summary, isAdmin, ownerId, own, notificationsWhere, today);
-          await this.dashboardRows(tx, data, isAdmin, own, notificationsWhere, today);
+          await this.dashboardTotals(tx, summary, isAdmin, ownerId, own, notificationsWhere, today, hotel);
+          await this.dashboardRows(tx, data, isAdmin, own, notificationsWhere, today, hotel);
         }
         return { ...data, summary };
       },

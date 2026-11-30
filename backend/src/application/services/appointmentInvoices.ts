@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BillingSourceSnapshot, Envelope } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, type BillingSourceSnapshot, type Envelope } from '@nipopeto/contracts';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
@@ -79,6 +79,7 @@ export class AppointmentInvoices {
               ownerId: snapshot.ownerId,
               petId: snapshot.petId,
               appointmentId: op.appointmentId,
+              branchId: snapshot.branchId ?? DEFAULT_BRANCH_ID,
               sourceSnapshot: snapshot,
               items,
             });

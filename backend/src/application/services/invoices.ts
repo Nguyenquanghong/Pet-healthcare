@@ -1,9 +1,20 @@
+import { DEFAULT_BRANCH_ID } from '@nipopeto/contracts';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
 import type { InvoiceRepository, InvoiceLine, BankTransferDetails, TransferQrGenerator } from '../ports/invoices.js';
 import pricing from '../../domain/pricing.json' with { type: 'json' };
 import { money, lines } from '../../domain/billing/charges.js';
+
+// The owner's notice that a new invoice waits for payment.
+const paymentRequested = (ownerId: string, invoiceCode: string, totalAmount: number) => ({
+  recipientOwnerId: ownerId,
+  recipientRole: 'owner',
+  type: 'invoice_requested',
+  title: 'Yêu cầu thanh toán',
+  message: `Hóa đơn ${invoiceCode}: ${totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
+  actionUrl: '/owner/billing',
+});
 
 export class InvoicesService {
   constructor(
@@ -83,6 +94,7 @@ export class InvoicesService {
       if (totalAmount <= 0) throw new BusinessError(422, 'Tổng tiền phải lớn hơn 0.');
       const invoice = await tx.create({
         type,
+        branchId: source.branchId ?? DEFAULT_BRANCH_ID,
         ownerId: source.ownerId,
         petId: source.petId,
         appointmentId: type === 'appointment' ? relatedId : null,
@@ -94,14 +106,7 @@ export class InvoicesService {
         items,
         notes: typeof input.notes === 'string' ? input.notes.trim() || null : null,
       });
-      await tx.notify({
-        recipientOwnerId: source.ownerId,
-        recipientRole: 'owner',
-        type: 'invoice_requested',
-        title: 'Yêu cầu thanh toán',
-        message: `Hóa đơn ${invoice.invoiceCode}: ${totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
-        actionUrl: '/owner/billing',
-      });
+      await tx.notify(paymentRequested(source.ownerId, invoice.invoiceCode, totalAmount));
       return invoice;
     });
   }

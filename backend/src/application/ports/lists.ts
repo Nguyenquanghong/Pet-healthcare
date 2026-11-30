@@ -31,6 +31,8 @@ export type ListQuery = {
   mode?: string;
   month?: string;
   statusGroup?: string;
+  // M1: a branch slug; absent lists every branch.
+  branchId?: string;
 };
 export type ListScope = { ownerId?: string; recipientRole?: string };
 export type ListResult = { data: ListData; total: number; counts: Record<string, number> };
@@ -44,7 +46,7 @@ export type BillingFigures = {
 };
 export interface ListsRepository {
   page(resource: ListResource, scope: ListScope, query: ListQuery): Promise<ListResult>;
-  billingFigures(month?: string): Promise<BillingFigures>;
+  billingFigures(month?: string, branchId?: string): Promise<BillingFigures>;
   calendar(scope: ListScope, month: string, category?: string): Promise<Record<string, number>>;
   doctors(): Promise<{ id: string; fullName: string }[]>;
 }

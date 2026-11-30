@@ -29,6 +29,9 @@ class PrismaHotelBookingRepository implements HotelBookingRepository {
   findPet(id: string) {
     return this.client.pet.findUnique({ where: { id }, select: { id: true, ownerId: true, name: true } });
   }
+  findBranch(id: string) {
+    return this.client.branch.findUnique({ where: { id }, select: { id: true, name: true, isActive: true } });
+  }
   async findWithPet(id: string) {
     const booking = await this.client.hotelBooking.findUnique({
       where: { id },

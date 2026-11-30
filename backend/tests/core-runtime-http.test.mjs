@@ -167,6 +167,8 @@ test('Core labels every route it serves or proxies by template, and nothing else
     '/api/public/rescue/tok/report': '/api/public/rescue/:token', // the label has never carried the /report suffix
     '/api/public/pets/tok': '/api/public/pets/:token',
     '/api/public/pets/tok/rescue-reports': '/api/public/pets/:token/rescue-reports',
+    '/api/branches': '/api/branches', // M1 multi-branch
+    '/api/branches/cn2': '/api/branches/:id',
     '/api/dashboard/clinic/activity': undefined,
     '/api/medical-records/images/abc/restore': undefined,
     '/api/unknown/abc': undefined,

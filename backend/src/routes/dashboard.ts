@@ -20,7 +20,7 @@ export function mountDashboards(app: Express, sources: DashboardSources) {
   app.get('/api/dashboard/core', requireAuth, async (req, res) => {
     try {
       await currentActor(sources, req.auth!);
-      const d = await sources.core.load(req.auth!, 'dashboard');
+      const d = await sources.core.load(req.auth!, 'dashboard', req.query.branchId);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         asOf: new Date().toISOString(),

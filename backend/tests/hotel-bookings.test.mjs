@@ -15,6 +15,7 @@ function fixture(failNotification = false) {
     list: async () => committed,
     find: async id => committed.find(item => item.id === id) ?? null,
     findPet: async () => pet,
+    findBranch: async id => ({ cn2: { id: "cn2", name: "Chi nhánh 2", isActive: true }, closed: { id: "closed", name: "Đóng", isActive: false } })[id] ?? null,
     findWithPet: async () => ({ booking: existing, petName: pet.name }),
     lockActor: async () => {},
     lockPet: async () => {},
@@ -106,4 +107,25 @@ test("invalid dates, room, services and status fail before persistence", async (
   ]) await assert.rejects(deps.service.create(owner, { ...input, ...invalid }), { status: 422 });
   await assert.rejects(deps.service.changeStatus(staff, "booking-1", { status: "unknown" }), { status: 422 });
   assert.equal(deps.committed.length, 0);
+});
+
+// M1 multi-branch: branchId is optional (main), the booking keeps it, and it is part of the request identity.
+test("M1: a stay is booked at main by default or at a named active branch; unknown 404, inactive 409, malformed 422", async () => {
+  const f = fixture();
+  const input = { petId: "pet-1", checkIn: "2099-02-01", checkOut: "2099-02-03" };
+  assert.equal((await f.service.create(owner, { ...input, requestKey: "branch-key-main-00001" })).branchId, "main");
+  assert.equal((await f.service.create(owner, { ...input, checkIn: "2099-03-01", checkOut: "2099-03-02", branchId: "cn2", requestKey: "branch-key-cn2-000001" })).branchId, "cn2");
+  await assert.rejects(f.service.create(owner, { ...input, branchId: "nowhere", requestKey: "branch-key-missing-01" }), { status: 404 });
+  await assert.rejects(f.service.create(owner, { ...input, branchId: "closed", requestKey: "branch-key-closed-001" }), { status: 409 });
+  await assert.rejects(f.service.create(owner, { ...input, branchId: "CN 2", requestKey: "branch-key-badslug-01" }), { status: 422 });
+  assert.equal(f.committed.length, 2);
+});
+
+test("M1: the same request key sent again for another branch is a different request (409); main replays as before", async () => {
+  const f = fixture();
+  const input = { petId: "pet-1", checkIn: "2099-04-01", checkOut: "2099-04-02", requestKey: "branch-replay-key-0001" };
+  const first = await f.service.create(owner, input);
+  assert.equal((await f.service.create(owner, { ...input, branchId: "main" })).id, first.id);
+  await assert.rejects(f.service.create(owner, { ...input, branchId: "cn2" }), { status: 409 });
+  assert.equal(f.committed.length, 1);
 });

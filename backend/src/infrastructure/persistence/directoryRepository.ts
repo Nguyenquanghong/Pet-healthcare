@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { UserAccount } from '../../application/ports/auth.js';
 import type {
+  DirectoryBranch,
   DirectoryDoctor,
   DirectoryExportFilter,
   DirectoryKind,
@@ -31,7 +32,7 @@ const personSelect = {
 export class PrismaDirectoryReader implements DirectoryReader {
   constructor(private readonly db: PrismaClient) {}
   async snapshot(actorId: string, request: DirectoryRequest): Promise<DirectorySnapshot> {
-    const { petIds, ownerIds, doctorId } = request;
+    const { petIds, ownerIds, doctorId, branchId } = request;
     // D: the reads that need no other read's result go out as one batch in one RepeatableRead snapshot
     // (empty `in` lists are not queried); a request that names no ids is a single plain read.
     const owned = [
@@ -57,6 +58,15 @@ export class PrismaDirectoryReader implements DirectoryReader {
       ...(owned.length
         ? { owners: this.db.user.findMany({ where: { role: 'owner', OR: owned }, select: personSelect }) }
         : {}),
+      // M1: read only when the request names a branch (Clinic decides 404/409 from the answer).
+      ...(branchId !== undefined
+        ? {
+            branch: this.db.branch.findUnique({
+              where: { id: branchId },
+              select: { id: true, name: true, isActive: true },
+            }),
+          }
+        : {}),
     };
     const names = Object.keys(queries),
       values =
@@ -69,6 +79,7 @@ export class PrismaDirectoryReader implements DirectoryReader {
       pets: (found.pets ?? []) as PetValue[],
       doctor: (found.doctor ?? null) as DirectoryDoctor | null,
       owners: (found.owners ?? []) as UserAccount[],
+      ...(branchId !== undefined ? { branch: (found.branch ?? null) as DirectoryBranch | null } : {}),
     };
   }
   async exportPage(kind: DirectoryKind, { id, after }: DirectoryExportFilter, limit: number): Promise<DirectoryRow[]> {

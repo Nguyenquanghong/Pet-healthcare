@@ -121,6 +121,7 @@ export class PrismaInvoiceRepository implements InvoiceRepository {
                   status: item.status,
                   description: `Lưu trú ${item.roomType}, ${item.nights} đêm (gồm dịch vụ đã đặt)`,
                   amount: Number(item.totalAmount),
+                  branchId: item.branchId,
                 }
               : null;
           },
