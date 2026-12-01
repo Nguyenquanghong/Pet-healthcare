@@ -982,10 +982,13 @@ class OwnedStackOptions(unittest.TestCase):
                        {'gateway_topology': 'Direct'}):
             with self.assertRaises(ValueError, msg=str(kwargs)):
                 self.stack(**{'accounts': 2, 'dataset_profile': 'pcn', **kwargs})
-        # Only the bridge study (pcn profile, no CQRS configuration) leaves the defaults; the CQRS studies run one worker behind the direct gateway.
+        # The Circuit Breaker study also uses core-ingress with the deep fixture.
+        # CQRS studies still use one worker behind the direct gateway.
+        deep = self.stack(accounts=2, dataset_profile='deep', gateway_topology='core-ingress')
+        self.assertEqual(deep.gateway_topology, 'core-ingress')
         for kwargs in ({'dataset_profile': 'pcn', 'cqrs_configuration': 'O', 'notification_workers': 2},
                        {'dataset_profile': 'pcn', 'cqrs_configuration': 'F', 'gateway_topology': 'core-ingress'},
-                       {'dataset_profile': 'deep', 'notification_workers': 2}, {'dataset_profile': 'deep', 'gateway_topology': 'core-ingress'},
+                       {'dataset_profile': 'deep', 'notification_workers': 2},
                        {'dataset_profile': 'query-heavy', 'accounts': 100, 'notification_workers': 2}):
             with self.assertRaises(ValueError, msg=str(kwargs)):
                 self.stack(**{'accounts': 2, **kwargs})

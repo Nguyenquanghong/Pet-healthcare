@@ -25,7 +25,35 @@ npm run test:docker:phase2
 
 Test build image với cache, chạy migration trên volume mới, kiểm ownership, directory/outbox/inbox, hóa đơn/reservation, idempotency, quyền và guard cutover; tự stop project và giữ evidence/volume. Không chạy seed legacy trong chế độ này. Notebook tải: [hướng dẫn](benchmarks/phase2/README.md). Trạng thái và giới hạn nghiệm thu: [STATUS](phase2-plan/STATUS.md).
 
+## Chia sẻ bản demo và nhận VNPay IPN bằng ngrok trong Docker
+
+Sau khi chuẩn bị `.env.docker` và ba service theo phần trên, điền thêm hai giá trị của người chạy demo:
+
+```dotenv
+NGROK_DOMAIN=your-assigned-name.ngrok-free.dev
+NGROK_AUTHTOKEN=<authtoken của tài khoản ngrok trên máy này>
+```
+
+Thay hostname minh họa bằng dev domain ngrok cấp cho tài khoản; chỉ nhập hostname, không thêm `https://`, cổng hoặc đường dẫn. Token đã lưu bởi ngrok CLI trên Windows không tự chuyển vào container; điền token vào `.env.docker`. Người nhận chỉ cần Docker, không cần cài ngrok trên hệ điều hành.
+
+```powershell
+docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.phase2.yml -f docker-compose.ngrok.yml config --quiet
+docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.phase2.yml -f docker-compose.ngrok.yml up --build -d
+docker compose --env-file .env.docker -f docker-compose.yml -f docker-compose.phase2.yml -f docker-compose.ngrok.yml logs --tail 50 ngrok
+```
+
+Máy đã có stack phải giữ cùng tên project Compose đang dùng (`-p` hoặc `COMPOSE_PROJECT_NAME`) để dùng đúng containers/volumes hiện tại. Nếu agent ngrok trên Windows đang dùng cùng domain, dừng agent đó trước khi bật container ngrok.
+
+Luồng: HTTPS ngrok → `frontend:8080` (Nginx) → `/api/` tới Core. Ngrok chờ frontend healthy, không cần publish thêm cổng và không mở web inspector. Overlay tự đặt CORS cho origin local và domain ngrok, đồng thời đặt Return URL thành `https://<NGROK_DOMAIN>/owner/billing`. Giá trị `VNPAY_RETURN_URL`/`CORS_ORIGIN` trong `.env.docker` được overlay thay thế khi dùng file này. VNPay vẫn tắt cho tới khi người chạy đặt `VNPAY_ENABLED=true` và điền TmnCode/HashSecret.
+
+Khai Website là `https://<NGROK_DOMAIN>` và IPN là `https://<NGROK_DOMAIN>/api/payments/vnpay/ipn` với VNPay. Kiểm thử đầu cuối theo [VNPAY_SANDBOX.md](VNPAY_SANDBOX.md). HTTPS IPN phải nhận được JSON của backend thay vì trang HTML/cảnh báo truy cập.
+
+Dừng riêng tunnel bằng cùng các tham số Compose và `stop ngrok`; ứng dụng/DB vẫn chạy. Chạy local không tunnel bằng hai file Compose đầu như trước. Dữ liệu DB nằm trong volume của từng máy, không tự đi theo mã nguồn. Ảnh bệnh án hiện dùng S3 presigned URL qua `BLOB_PUBLIC_ENDPOINT` loopback; muốn xem ảnh từ máy khác cần cấu hình public endpoint S3 riêng, tunnel web này chưa cung cấp đường đó. Máy chạy demo phải bật Docker và có Internet trong lúc dùng link công khai.
+
+Image/CLI theo [hướng dẫn Docker chính thức của ngrok](https://ngrok.com/docs/using-ngrok-with/docker).
+
 ## Phạm vi và kiến trúc Pha 1
+
 
 Chủ nuôi có tài khoản quản lý thú cưng, đặt lịch, đặt phòng, xem bệnh án/hóa đơn của mình. Nhân viên và quản trị viên có thể tạo hồ sơ khách mới tại quầy, thêm thú cưng, tạo lịch khám/Spa và đặt phòng thay khách; xác nhận lịch, check-in, ghi chăm sóc/bệnh án, chốt phí và đối chiếu thanh toán. Khách đến trực tiếp không cần đăng ký tài khoản trước để dùng dịch vụ. VNPay tắt mặc định; không có đặt cọc, hoàn tiền hoặc tồn kho phòng tự động trong phạm vi này.
 

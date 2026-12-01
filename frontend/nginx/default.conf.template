@@ -2,7 +2,10 @@
 # 470 new connections a second the container ran out of ephemeral ports (TIME_WAIT, 60 s): nginx answered 502
 # 'connect() failed (99: Address not available)' (load test on the VM, 800 users, 28/11/2026).
 upstream core_api {
-    server api:${API_PORT};
+    # Refresh Docker DNS when Compose recreates the API after environment changes.
+    zone core_api 64k;
+    resolver 127.0.0.11 valid=5s ipv6=off;
+    server api:${API_PORT} resolve;
     keepalive 32;
     # Below Core's keepAliveTimeout (5 s), so nginx never reuses a connection Core is closing.
     keepalive_timeout 4s;

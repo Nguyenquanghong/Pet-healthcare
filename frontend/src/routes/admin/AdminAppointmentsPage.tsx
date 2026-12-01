@@ -6,7 +6,8 @@ import { useBookingAction } from "./useBookingAction";
 import { apiClient } from "../../services/apiClient";
 import { useRequestIntent } from '../../services/useRequestIntent';
 import { useEffect, useMemo, useState } from "react";
-import {useLocation} from 'react-router-dom';
+import {Link, useLocation} from 'react-router-dom';
+import { useSession } from '../../store/SessionContext';
 import {readActivityDrilldown} from '../../services/clinicActivity';
 import {
   Bell,
@@ -55,6 +56,7 @@ const ALL_STATUSES: { key: string; label: string }[] = [
 ];
 
 export function AdminAppointmentsPage() {
+  const canBill = useSession().can('billing.manage');
   const {search: locationSearch}=useLocation();
   const drilldown=useMemo(()=>readActivityDrilldown(locationSearch),[locationSearch]);
   const {
@@ -376,6 +378,9 @@ export function AdminAppointmentsPage() {
                         </button>
 
                         <button onClick={() => setStatusDialog({ booking: a, intent: "history", pet: pets.find(pet => pet.id === a.petId), owner: owners.find(owner => owner.id === a.ownerId) })} className="rounded-lg border px-2 py-1.5 text-xs">Lịch sử thao tác</button>
+                        {canBill && a.status === "completed" && (
+                          <Link to={`/admin/billing?appointmentId=${encodeURIComponent(a.id)}`} className="rounded-lg border border-primary px-2.5 py-1.5 text-xs font-bold text-primary">Hóa đơn / Thanh toán</Link>
+                        )}
                         {hasAction(a, "undo") &&
                           <button onClick={() => setStatusDialog({ booking: a, intent: "undo", pet: pets.find(pet => pet.id === a.petId), owner: owners.find(owner => owner.id === a.ownerId) })} className="rounded-lg border border-amber-300 px-2 py-1.5 text-xs text-amber-800">{hasAction(a, "undo", "confirmed") ? "Hoàn tác check-in" : "Mở lại dịch vụ"}</button>}
                         {/* Status workflow buttons */}

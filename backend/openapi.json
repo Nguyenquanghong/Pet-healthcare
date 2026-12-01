@@ -1302,6 +1302,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "409": {
             "description": "Stale expectedRevision",
             "content": {
@@ -1311,9 +1314,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -1350,6 +1350,9 @@
           "204": {
             "description": "No content"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "409": {
             "description": "Stale expectedRevision",
             "content": {
@@ -1359,9 +1362,6 @@
                 }
               }
             }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
           },
           "default": {
             "$ref": "#/components/responses/ApiError"
@@ -1526,10 +1526,10 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
-          "default": {
+          "404": {
             "$ref": "#/components/responses/ApiError"
           },
-          "404": {
+          "default": {
             "$ref": "#/components/responses/ApiError"
           }
         },
@@ -2228,6 +2228,16 @@
               "maxLength": 128
             },
             "description": "Optional database filter. Use all or omit for no filter."
+          },
+          {
+            "name": "appointmentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "Filter invoices by the exact appointment ID; owner access remains scoped to the authenticated owner."
           }
         ]
       },
