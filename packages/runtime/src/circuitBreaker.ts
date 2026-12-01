@@ -31,6 +31,9 @@ export class CircuitBreaker {
   private failures = 0;
   private openedAt = 0;
   private probing = false;
+  // Results belong to the state generation in which their request was admitted.
+  // A request already in flight must not undo a later open/probe decision.
+  private generation = 0;
   readonly counters = { opened: 0, rejected: 0 };
 
   constructor(
@@ -79,13 +82,16 @@ export class CircuitBreaker {
       }
       this.probing = true;
     }
+    const generation = this.generation;
     try {
       const value = await work();
-      this.succeeded();
+      if (generation === this.generation) this.succeeded();
       return value;
     } catch (error) {
-      if (isFailure(error)) this.failed(probe);
-      else this.succeeded();
+      if (generation === this.generation) {
+        if (isFailure(error)) this.failed(probe);
+        else this.succeeded();
+      }
       throw error;
     } finally {
       if (probe) this.probing = false;
@@ -109,6 +115,7 @@ export class CircuitBreaker {
   }
 
   private move(next: CircuitState) {
+    this.generation++;
     this.current = next;
     this.report({
       code: 'CIRCUIT_' + next.toUpperCase().replace('-', '_'),

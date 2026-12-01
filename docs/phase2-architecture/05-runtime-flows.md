@@ -77,6 +77,10 @@ sequenceDiagram
 
 ## 4. Lập hóa đơn cho lịch khám (giao dịch liên service không dùng 2PC)
 
+Từ trang lịch hẹn, nhân viên có quyền `billing.manage` có thể mở **Hóa đơn / Thanh toán** cho lịch đã hoàn thành. Trang hóa đơn tra theo `appointmentId`: nếu đã có hóa đơn thì mở chi tiết; nếu chưa có thì chọn sẵn dịch vụ trong form chốt phí. Tra cứu thất bại sẽ chặn form và cho phép thử lại. Chi tiết hóa đơn chưa thanh toán bằng tiền mặt/chuyển khoản có nút xác nhận thu tiền; việc xác nhận vẫn yêu cầu nhân viên kiểm tra tiền thực nhận.
+
+Consumer Clinic phân loại `BILLING_TERMINAL_CONFLICT` là lỗi permanent: sự kiện đi vào DLQ ngay để điều tra, thay vì thử lại toàn bộ thang retry. Lỗi tạm thời và `BILLING_RESERVATION_REQUIRED` vẫn được retry.
+
 ```mermaid
 sequenceDiagram
   participant UI

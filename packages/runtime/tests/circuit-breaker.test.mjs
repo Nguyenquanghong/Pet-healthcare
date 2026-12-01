@@ -60,3 +60,52 @@ test('configuration is validated', () => {
   for (const args of [['Bad Name', 1, 1], ['core', 0, 1], ['core', 1, 0], ['core', 1.5, 1]])
     assert.throws(() => new CircuitBreaker(...args), /INVALID_CIRCUIT_BREAKER/);
 });
+
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+
+test('late success or business refusal cannot close a newer open circuit', async () => {
+  for (const business of [false, true]) {
+    const c = clock(), breaker = new CircuitBreaker('late-result', 1, 1000, c.now, () => {});
+    const old = deferred();
+    const result = breaker.run(() => old.promise, () => !business).catch(e => e);
+    await assert.rejects(breaker.run(fail));
+    c.advance(500);
+    if (business) old.reject(new Error('forbidden')); else old.resolve('ok');
+    await result;
+    assert.equal(breaker.state, 'open');
+    await assert.rejects(breaker.run(ok), CircuitOpenError);
+    c.advance(500);
+    assert.equal(await breaker.run(ok), 'ok');
+    assert.equal(breaker.state, 'closed');
+  }
+});
+
+test('late failure cannot extend the open window', async () => {
+  const c = clock(), breaker = new CircuitBreaker('late-failure', 1, 1000, c.now, () => {});
+  const old = deferred(), result = breaker.run(() => old.promise).catch(e => e);
+  await assert.rejects(breaker.run(fail));
+  c.advance(500); old.reject(new Error('old-timeout')); await result;
+  c.advance(500);
+  assert.equal(await breaker.run(ok), 'ok');
+});
+
+test('old results cannot end a half-open probe or reset failures after recovery', async () => {
+  const c = clock(), breaker = new CircuitBreaker('probe-generation', 2, 1000, c.now, () => {});
+  const old = deferred(), older = deferred();
+  const pending = breaker.run(() => old.promise), pendingOlder = breaker.run(() => older.promise);
+  for (let i = 0; i < 2; i++) await assert.rejects(breaker.run(fail));
+  c.advance(1000);
+  const trial = deferred(), probe = breaker.run(() => trial.promise);
+  old.resolve('old-success'); await pending;
+  assert.equal(breaker.state, 'half-open');
+  await assert.rejects(breaker.run(ok), CircuitOpenError);
+  trial.resolve('healthy'); await probe;
+  await assert.rejects(breaker.run(fail));
+  older.resolve('even-older-success'); await pendingOlder;
+  await assert.rejects(breaker.run(fail));
+  assert.equal(breaker.state, 'open');
+});

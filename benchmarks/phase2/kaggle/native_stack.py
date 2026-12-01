@@ -188,8 +188,10 @@ class NativeStack:
         # Bridge VM study (K9): one or two Notification workers on the notification queue, and the gateway topology (stack.mjs: the CQRS studies run the direct one only).
         if type(notification_workers) is not int or notification_workers not in NOTIFICATION_WORKERS or gateway_topology not in GATEWAY_TOPOLOGIES:
             raise ValueError('notification_workers 1 or 2; gateway_topology direct or core-ingress')
-        if (notification_workers, gateway_topology) != (1, 'direct') and (cqrs_configuration is not None or dataset_profile != 'pcn'):
-            raise ValueError('two notification workers and the core-ingress gateway only for the pcn profile without a CQRS configuration')
+        if notification_workers != 1 and (cqrs_configuration is not None or dataset_profile != 'pcn'):
+            raise ValueError('two notification workers only for the pcn profile without a CQRS configuration')
+        if gateway_topology != 'direct' and (cqrs_configuration is not None or dataset_profile not in ('pcn', 'deep')):
+            raise ValueError('core-ingress only for deep or pcn without a CQRS configuration')
         if dataset_profile == 'query-heavy' and (accounts != 100 or replicas != 1):
             raise ValueError('query-heavy requires 100 accounts and exactly one Clinic')
         if cqrs_configuration is not None and (cqrs_configuration not in ('O', 'A', 'B', 'F')

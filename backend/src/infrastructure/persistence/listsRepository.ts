@@ -178,6 +178,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...identity,
       ...(query.bookingId ? { hotelBookingId: query.bookingId } : {}),
       ...filters.branch,
+      ...(query.appointmentId ? { appointmentId: query.appointmentId } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('invoiceCode'), text('transferCode'), text('id')] } : {}),
     };
     const where = { ...base, ...(query.status ? { paymentStatus: query.status as PaymentStatus } : {}) };

@@ -28,6 +28,7 @@ export type ListQuery = {
   category?: string;
   date?: string;
   bookingId?: string;
+  appointmentId?: string;
   mode?: string;
   month?: string;
   statusGroup?: string;

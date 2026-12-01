@@ -132,7 +132,7 @@ class Client:
         if profile not in ('read', 'clinic_write', 'mixed', 'login_policy', 'hotel_background'):
             raise ValueError('Unknown profile')
         with self.lock:
-            offset = self.offset; self.offset += 400000
+            offset = self.offset; self.offset += 100000
 
         def call(index):
             actor = self.actors[index % len(self.actors)]
@@ -141,10 +141,11 @@ class Client:
                 op, method, path, body = 'auth.login_policy', 'POST', '/api/auth/owner/login', {'email': actor['email'], 'password': self.fixture['password']}
             elif write:
                 n = offset + index
-                day = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date() + dt.timedelta(days=30 + n // 420)
+                day = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).date() + dt.timedelta(days=30 + n // 5)
+                slot = ('09:00', '10:30', '13:30', '15:00', '16:30')[n % 5]
                 op, method, path = 'clinic.create', 'POST', '/api/appointments'
                 body = {'petId': actor['pets'][n % 21]['id'], 'type': 'spa_bath', 'serviceName': 'Synthetic Kaggle load',
-                        'date': day.isoformat(), 'time': f'{8 + (n // 21) % 10:02d}:{30 * ((n // 210) % 2):02d}'}
+                        'date': day.isoformat(), 'time': slot}
             else:
                 op, path = ('core.hotel', '/api/hotel-bookings') if profile == 'hotel_background' else READS[index % len(READS)]
                 method, path, body = 'GET', path + '?page=1&pageSize=20', None
@@ -266,6 +267,35 @@ def notification_probe(client, count=10, outage=0):
         'status': 'PASS_IN_SCOPE' if len(observed) == count and not duplicates and (elapsed <= POLICY['recovery_deadline_seconds'] if outage else healthy_p95 <= POLICY['notification_p95_ms']) else 'FAIL'}
 
 
+def read_process_resources(process, *, include_children=False):
+    """Read a live root, tolerating only descendants which exit during the read."""
+    import psutil
+
+    def counters(item):
+        with item.oneshot():
+            times = item.cpu_times()
+            rss = item.memory_info().rss
+        return times.user + times.system, rss
+
+    cpu, rss = counters(process)
+    child_exits = 0
+    if include_children:
+        for child in process.children(recursive=True):
+            try:
+                child_cpu, child_rss = counters(child)
+            except psutil.NoSuchProcess:
+                # A backend can close between enumeration and reading /proc.
+                # Do not add half-read counters, or suppress AccessDenied.
+                child_exits += 1
+                continue
+            cpu += child_cpu
+            rss += child_rss
+    # is_running also detects reuse of this Process object's PID.
+    if not process.is_running() or process.status() in (psutil.STATUS_ZOMBIE, psutil.STATUS_DEAD):
+        raise psutil.NoSuchProcess(process.pid)
+    return cpu, rss, child_exits
+
+
 def sample_resources(stack, stop, rows, metrics):
     import psutil
     tracked = {p['pid']: p['name'] for p in stack.fixture['processes']}
@@ -273,19 +303,23 @@ def sample_resources(stack, stop, rows, metrics):
     for name, child in stack.processes:
         if name != 'application': tracked[child.pid] = name
     tracked[int((stack.private / 'pgdata/postmaster.pid').read_text().splitlines()[0])] = 'postgres'
-    previous = {}; next_metrics=0
+    previous = {}; roots = {}; next_metrics=0
     while not stop.is_set():
         now = time.monotonic()
         for pid, name in tracked.items():
             try:
-                process = psutil.Process(pid); processes = [process, *process.children(recursive=True)] if name in ('postgres', 'rabbitmq') else [process]
-                cpu = sum(p.cpu_times().user + p.cpu_times().system for p in processes)
-                rss = sum(p.memory_info().rss for p in processes)
+                # Retain Process identity across samples instead of accepting a reused PID.
+                if pid not in roots: roots[pid] = psutil.Process(pid)
+                cpu, rss, child_exits = read_process_resources(roots[pid], include_children=name in ('postgres', 'rabbitmq'))
                 old = previous.get(pid); previous[pid] = (now, cpu)
-                rows.append({'monotonic_s': now, 'component': name, 'cpu_seconds': cpu, 'rss_bytes': rss,
+                rows.append({'monotonic_s': now, 'component': name, 'root_pid': pid,
+                    'cpu_seconds': cpu, 'rss_bytes': rss, 'child_exits_during_sample': child_exits,
                     'cpu_percent_one_core': max(0, (cpu - old[1]) / (now - old[0]) * 100) if old else None})
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                rows.append({'monotonic_s': now, 'component': name, 'error': 'process_unavailable'})
+            except (psutil.NoSuchProcess, psutil.AccessDenied) as error:
+                rows.append({'monotonic_s': now, 'component': name, 'root_pid': pid,
+                    'error': 'process_unavailable', 'error_type': type(error).__name__,
+                    'error_reason': 'access_denied' if isinstance(error, psutil.AccessDenied) else 'root_unavailable',
+                    'failed_pid': error.pid})
         if now >= next_metrics:
             next_metrics=now+2
             for target in stack.fixture['metrics']:
@@ -345,7 +379,7 @@ def billing_probe(client, count=10):
         'limitations':'Healthy checkout and same-key replay; forced prepare/commit/abort/undo races remain in P1/P4 integration suites.'}
 
 
-def run_case(repo, output, *, profile='read', rate=5, warmup=120, seconds=300, repeat=1, replicas=1, accounts=40, faults=False):
+def run_case(repo, output, *, profile='read', rate=5, warmup=120, seconds=300, repeat=1, replicas=1, accounts=40, faults=False, gateway_topology='direct'):
     # A fresh cluster/fixture/Redis namespace PER case keeps warmups/repeats comparable.
     output = Path(output); output.mkdir(parents=True, exist_ok=False)
     public = {'protocol': POLICY['version'], 'run': str(uuid.uuid4()), 'profile': profile, 'offered_rps': rate,
@@ -363,7 +397,8 @@ def run_case(repo, output, *, profile='read', rate=5, warmup=120, seconds=300, r
     public['environment']['memory_total_bytes']=next((int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if line.startswith('MemTotal:')),None) if Path('/proc/meminfo').exists() else None
     (output / 'manifest.json').write_text(json.dumps(public, indent=2))
     try:
-        with NativeStack(repo, accounts, replicas) as stack:
+        with NativeStack(repo, accounts, replicas, gateway_topology=gateway_topology) as stack:
+            public['gateway_topology'] = gateway_topology
             client = Client(stack)
             public['dataset'] = stack.fixture['dataset']; public['db_cross_connect_denied'] = 6
             baseline = stack.control('inspect')
@@ -387,8 +422,13 @@ def run_case(repo, output, *, profile='read', rate=5, warmup=120, seconds=300, r
             (output / 'resources.json').write_text(json.dumps(resources))
             (output / 'metrics.json').write_text(json.dumps(metrics))
             public['telemetry']={'process_samples':len(resources),'process_errors':sum('error' in r for r in resources),
+                'child_exits_during_sample':sum(r.get('child_exits_during_sample',0) for r in resources),
+                'process_samples_with_child_exits':sum(r.get('child_exits_during_sample',0)>0 for r in resources),
                 'metric_samples':len(metrics),'metric_errors':sum(r.get('status')!=200 or not r.get('values') for r in metrics),
-                'note':'Every ~2s, sequential bounded scrapes; timing recorded, not guaranteed under outage.'}
+                'sampler_version':'process-tree-v2',
+                'note':'Every ~2s, sequential bounded scrapes; timing recorded, not guaranteed under outage. '
+                       'Exited descendants are counted separately; root loss and any AccessDenied remain errors. '
+                       'CPU counters of changing process trees can omit CPU time from short-lived children; no CPU acceptance verdict.'}
             # Save measured raw data before post-load inspection/fault probes can fail.
             public['reconciliation'] = reconcile(baseline, stack.control('inspect'), client.created)
             if faults:

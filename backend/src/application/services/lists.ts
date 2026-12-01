@@ -28,7 +28,7 @@ const allowed: Record<ListResource, string[]> = {
   medicalImages: ['petId'],
   dailyCareNotes: ['bookingId', 'branchId'],
   notifications: ['status', 'category'],
-  invoices: ['ownerId', 'petId', 'status', 'bookingId', 'branchId'],
+  invoices: ['ownerId', 'petId', 'status', 'bookingId', 'branchId', 'appointmentId'],
 };
 export function parseListQuery(resource: ListResource, raw: Record<string, unknown>): ListQuery {
   const integer = (key: string, fallback: number, max: number) => {

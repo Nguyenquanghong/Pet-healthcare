@@ -1,0 +1,23 @@
+# Optional public demo tunnel. Add AFTER docker-compose.yml and docker-compose.phase2.yml.
+# Credentials stay in the machine's private .env.docker; they are never baked into an image.
+services:
+  api:
+    environment:
+      CORS_ORIGIN: "http://localhost:${FRONTEND_PORT:-5173},https://${NGROK_DOMAIN:?Set NGROK_DOMAIN to your assigned ngrok hostname without https or a path}"
+      VNPAY_RETURN_URL: "https://${NGROK_DOMAIN:?Set NGROK_DOMAIN in .env.docker}/owner/billing"
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    command:
+      - http
+      - http://frontend:8080
+      - --url=https://${NGROK_DOMAIN:?Set NGROK_DOMAIN in .env.docker}
+      - --log=stdout
+      - --log-format=json
+      - --inspect=false
+    environment:
+      NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:?Set NGROK_AUTHTOKEN in the private .env.docker file}
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped

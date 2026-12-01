@@ -25,3 +25,17 @@ test("owner pagination scope always uses the JWT subject, and directories/analyt
   await assert.rejects(service.billingFigures({ sub: "mine", role: "owner" }), { status: 403 });
   await assert.rejects(service.calendar({ sub: "mine", role: "owner" }, "2026-13"), { status: 422 });
 });
+
+test('appointment invoice lookup validates the ID and preserves owner scope', async () => {
+  assert.equal(parseListQuery('invoices', { appointmentId: ' visit-1 ' }).appointmentId, 'visit-1');
+  for (const appointmentId of [['visit-1'], 'x'.repeat(129)]) {
+    assert.throws(() => parseListQuery('invoices', { appointmentId }), { status: 422 });
+  }
+  const service = new ListsService({ page: async (resource, scope, query) => {
+    assert.equal(resource, 'invoices');
+    assert.deepEqual(scope, { ownerId: 'mine' });
+    assert.equal(query.appointmentId, 'visit-1');
+    return { data: {}, total: 0, counts: {} };
+  } });
+  await service.load('invoices', { sub: 'mine', role: 'owner' }, { ownerId: 'other', appointmentId: 'visit-1' });
+});
