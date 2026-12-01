@@ -15,6 +15,9 @@ export class PrismaHotelCapacityRepository implements HotelCapacityRepository {
   async set(roomType: string, capacity: number, from: Date, branchId = 'main') {
     try {
       return await this.client.$transaction(async tx => {
+        // Waits for bookings that are creating nights of this branch and room type, and holds later ones until the
+        // new capacity is committed (hotel_room_nights_sync takes the same key shared; 20261201000300).
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(740002, hashtext(${branchId}::text || '/' || ${roomType}::text))::text`;
         const saved = await tx.hotelRoomCapacity.update({
           where: { branchId_roomType: { branchId, roomType: roomType as RoomType } },
           data: { capacity },
