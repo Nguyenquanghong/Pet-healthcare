@@ -89,7 +89,8 @@ export interface BillingTerminalTx {
 }
 
 export interface BillingOperationStore {
-  actorRole(id: string): Promise<string | null>;
+  // The actor's current account: role and (M2.2) branch assignment, read again on every attempt and retry.
+  currentActor(id: string): Promise<{ role: string; branchIds: string[] } | null>;
   // Inserts the operation unless the key or the pending appointment already has one, then reads the row of the key.
   insertAndRead(row: BillingOperationRow): Promise<BillingOperationRecord | null>;
   find(id: string): Promise<BillingOperationRecord | null>;

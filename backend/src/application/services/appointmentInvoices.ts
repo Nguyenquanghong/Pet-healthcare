@@ -3,6 +3,7 @@ import { DEFAULT_BRANCH_ID, type BillingSourceSnapshot, type Envelope } from '@n
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
+import { assertInBranchScope, branchScoped } from '../../domain/branchScope.js';
 import { charges, fees, type Fees } from '../../domain/billing/charges.js';
 import { isPending, terminalState } from '../../domain/billing/operation.js';
 import type { BillingOperationRecord, BillingOperationStore, BillingRemote } from '../ports/appointmentBilling.js';
@@ -12,9 +13,13 @@ export class AppointmentInvoices {
     private readonly store: BillingOperationStore,
     private readonly remote: BillingRemote,
   ) {}
-  async actor(actor: Actor) {
-    const role = await this.store.actorRole(actor.sub);
-    if (role === null || role !== actor.role) throw new BusinessError(403, 'Current actor role is required.');
+  // The current account, not the token or the operation row: a role change or (M2.2) a new branch assignment
+  // applies to the next attempt and to every retry of a pending operation.
+  async actor(actor: Actor): Promise<Actor> {
+    const current = await this.store.currentActor(actor.sub);
+    if (current === null || current.role !== actor.role)
+      throw new BusinessError(403, 'Current actor role is required.');
+    return { sub: actor.sub, role: actor.role, ...(branchScoped(current) ? { branchIds: current.branchIds } : {}) };
   }
   async begin(actor: Actor, input: Record<string, unknown>, key: unknown, self = false) {
     await this.actor(actor);
@@ -128,8 +133,11 @@ export class AppointmentInvoices {
     let op = await this.read(id);
     if (!isPending(op.state)) return op;
     try {
-      const actor: Actor = { sub: op.actorId, role: op.actorRole as Actor['role'] };
-      await this.actor(actor);
+      const actor = await this.actor({ sub: op.actorId, role: op.actorRole as Actor['role'] });
+      // M2.2: a staff member limited to some branches bills only appointments of those branches (404, as for a
+      // source they cannot see). Checked before the reservation and again on the reserved snapshot, every attempt.
+      const inScope = (source: BillingSourceSnapshot) =>
+        assertInBranchScope(actor, source.branchId ?? DEFAULT_BRANCH_ID, 'Billing source not found.');
       if (op.operationType === 'invoice.checkout') {
         const old = await this.store.invoiceForAppointment(op.appointmentId);
         if (old) {
@@ -142,11 +150,13 @@ export class AppointmentInvoices {
       }
       if (op.expectedRevision === null) {
         const source = await this.remote.source(op.appointmentId, actor);
+        inScope(source);
         await this.store.setExpectedRevision(id, source.revision);
         op = await this.read(id);
         if (!isPending(op.state)) return op;
       }
       const snapshot = await this.remote.prepare(op, actor);
+      inScope(snapshot);
       const { pet, owner } = await this.store.ownerFacts(snapshot);
       if (
         !pet ||
