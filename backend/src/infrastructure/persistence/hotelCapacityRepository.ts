@@ -22,6 +22,9 @@ export class PrismaHotelCapacityRepository implements HotelCapacityRepository {
           where: { branchId_roomType: { branchId, roomType: roomType as RoomType } },
           data: { capacity },
         });
+        // The nights in the order hotel_room_nights_sync locks them (a cancel or checkout takes no advisory lock), so
+        // the two never lock the same nights in opposite orders. The UPDATE alone follows the physical order.
+        await tx.$queryRaw`SELECT 1 FROM "hotel_room_nights" WHERE "branch_id" = ${branchId} AND "room_type" = ${roomType}::"RoomType" AND "night" >= ${from}::date ORDER BY "branch_id", "room_type", "night" FOR UPDATE`;
         await tx.hotelRoomNight.updateMany({
           where: { branchId, roomType: roomType as RoomType, night: { gte: from } },
           data: { capacity },

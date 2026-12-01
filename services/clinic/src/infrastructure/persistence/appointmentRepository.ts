@@ -33,16 +33,22 @@ class Appointments implements AppointmentRepository {
     const appointment = await this.find(id);
     return appointment ? { appointment, pet: await this.directory.pet(appointment.petId) } : null;
   }
-  async slotPolicy(type: AppointmentType) {
+  async slotPolicy(type: AppointmentType, branchId?: string) {
     const policy = await this.db.appointmentTypePolicy.findUniqueOrThrow({ where: { type } }),
       group = await this.db.appointmentResourceGroup.findUniqueOrThrow({
         where: { resourceGroup: policy.resourceGroup },
-      });
+      }),
+      own = branchId
+        ? await this.db.appointmentBranchCapacity.findUnique({
+            where: { branchId_resourceGroup: { branchId, resourceGroup: policy.resourceGroup } },
+          })
+        : null;
     return {
       type,
       resourceGroup: group.resourceGroup,
       durationMinutes: policy.durationMinutes,
-      capacity: group.capacity,
+      // A slot with no usage row yet holds what the trigger will give it: the branch's own capacity, else the default.
+      capacity: own?.capacity ?? group.capacity,
       openTime: group.openTime,
       closeTime: group.closeTime,
       stepMinutes: group.stepMinutes,

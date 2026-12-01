@@ -188,7 +188,7 @@ export class AppointmentService {
     const doctorId = query.doctorId === undefined || query.doctorId === '' ? null : String(query.doctorId);
     if (doctorId) authorize(actor, 'booking.manage');
     const { branchId } = this.branchOf(query.branchId);
-    const policy = await this.deps.appointments.slotPolicy(type as AppointmentType);
+    const policy = await this.deps.appointments.slotPolicy(type as AppointmentType, branchId);
     const from = vietnamInstant(date, '00:00'),
       to = new Date(from.getTime() + 86_400_000);
     const usage = new Map(

@@ -67,7 +67,8 @@ export interface AppointmentRepository {
   find(id: string): Promise<AppointmentRecord | null>;
   findWithPet(id: string): Promise<{ appointment: AppointmentRecord; pet: PetForAppointment } | null>;
   // P10: the scheduling policy of a type, and what the database has counted in a time window.
-  slotPolicy(type: AppointmentType): Promise<SlotPolicy>;
+  // M2.1: with a branch, `capacity` is that branch's places per slot (its own row, else the chain default).
+  slotPolicy(type: AppointmentType, branchId?: string): Promise<SlotPolicy>;
   slotUsage(
     resourceGroup: string,
     from: Date,

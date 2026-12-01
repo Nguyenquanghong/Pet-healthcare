@@ -75,7 +75,31 @@ try {
     nights: 1, roomType: "deluxe", serviceKeys: [], totalAmount: 1,
   } })));
   assert.ok(Date.now() - t0 < 5_000);
-  console.log("Hotel capacity race integration PASS: a capacity change waits for bookings in flight and covers their nights; bookings after it read the new capacity.");
+  // A capacity change locks the nights in (branch, room type, night) order, as a cancel or checkout does through the
+  // trigger without the advisory lock; in heap order the two could take the same nights in opposite orders (40P01).
+  // Night D+5 is created before D+1, so it comes first in the heap.
+  const base = new Date(night.getTime() + 40 * 86_400_000), day = d => new Date(base.getTime() + d * 86_400_000);
+  for (const d of [5, 1]) await db.hotelBooking.create({ data: { petId: pet.id, ownerId: owner.id, checkIn: day(d), checkOut: day(d + 1), nights: 1, roomType: "deluxe", serviceKeys: [], totalAmount: 1 } });
+  let locked, letGo;
+  const lockedP = new Promise(r => (locked = r)), letGoP = new Promise(r => (letGo = r));
+  const holder = db.$transaction(async tx => {
+    await tx.$queryRaw`SELECT 1 FROM hotel_room_nights WHERE branch_id = 'main' AND room_type = 'deluxe' AND night = ${day(1)}::date FOR UPDATE`;
+    locked();
+    await letGoP;
+  }, { timeout: 20_000 });
+  await lockedP;
+  // Heap order needs a plan that reads the heap (likely when "night >= today" covers most rows); force it here.
+  const heapUrl = new URL(rawUrl); heapUrl.searchParams.set("options", "-c enable_indexscan=off -c enable_bitmapscan=off");
+  const heapDb = new PrismaClient({ datasources: { db: { url: heapUrl.toString() } } });
+  const ordered = new PrismaHotelCapacityRepository(heapDb).set("deluxe", original + 11, day(0), "main");
+  assert.equal(await settled(ordered, 700), false, "the capacity change waits on the first night");
+  const later5 = await db.$transaction(tx => tx.$queryRaw`SELECT 1 FROM hotel_room_nights WHERE branch_id = 'main' AND room_type = 'deluxe' AND night = ${day(5)}::date FOR UPDATE NOWAIT`).then(() => "free", () => "locked");
+  assert.equal(later5, "free", "a later night is not locked while an earlier one is awaited");
+  letGo();
+  await holder;
+  await ordered;
+  await heapDb.$disconnect();
+  console.log("Hotel capacity race integration PASS: a capacity change waits for bookings in flight and covers their nights; bookings after it read the new capacity; nights are locked in order.");
 } finally {
   if (owner) await db.user.delete({ where: { id: owner.id } }); // cascades to the pet and its bookings (the trigger releases the nights)
   await repo.set("deluxe", original, today, "main");
