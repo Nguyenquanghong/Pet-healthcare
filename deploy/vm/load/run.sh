@@ -7,6 +7,7 @@
 #   sudo bash deploy/vm/load/run.sh --scenario vaccine       # free rabies vaccination day: Clinic slots (vaccine-rush.mjs)
 #   sudo bash deploy/vm/load/run.sh --scenario failover      # peak (2 Core): stop 1 Core replica mid-load, measure recovery
 #   sudo bash deploy/vm/load/run.sh --scenario multi         # two branches at once (multi-branch-rush.mjs, MB_* env)
+#   sudo bash deploy/vm/load/run.sh --scenario capacity-race # live capacity changes vs bookings/cancels/reschedules (CAP_* env)
 #                                                            # then database invariants checked with SQL (TET_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
@@ -33,7 +34,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
-[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi|capacity-race)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi|capacity-race" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
@@ -292,6 +293,64 @@ t(v["total"]==0, "client-side invariants (%s)" % v)
 for k,x in s["latency"]["reads_by_scope"].items(): print("INFO read %s p50 %s ms p95 %s ms (%d req, %s)" % (k, x["p50_ms"], x["p95_ms"], x["requests"], x["status"]))' "$S"
   } | tee "$OUT/multi-verdict.txt"
   end_scenario "$OUT/multi-verdict.txt"
+fi
+
+if [ "$SCENARIO" = capacity-race ]; then
+  CAP_BRANCH2=${CAP_BRANCH2:-cn2}
+  CAP_PASSWORD=$(openssl rand -hex 16); export CAP_PASSWORD
+  echo "== live capacity race (main + $CAP_BRANCH2)"
+  docker run --rm --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" -e CAP_PASSWORD \
+    node:24-bookworm-slim node /load/capacity-rush.mjs --admin-sql \
+    | compose exec -T postgres psql -U nipopeto -d nipopeto -v ON_ERROR_STOP=1 -q >/dev/null \
+    || fail "could not create capacity-race admin accounts"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e CAP_PASSWORD -e CAP_BRANCH2="$CAP_BRANCH2" \
+    $(scenario_env CAP_USERS CAP_DURATION_SECONDS CAP_CONCURRENCY CAP_MUTATION_INTERVAL_MS CAP_PREBOOKED_MULTI CAP_PREBOOKED_CLINIC CAP_HOTEL_START_DAYS CAP_HOTEL_NIGHTS CAP_CLINIC_DAY_OFFSET CAP_SETUP_CONCURRENCY) \
+    node:24-bookworm-slim node /load/capacity-rush.mjs "$BASE" /out > "$OUT/capacity.log" 2>&1 \
+    || { tail -n 20 "$OUT/capacity.log"; fail "capacity-rush.mjs failed; see $OUT/capacity.log"; }
+  head -n 1 "$OUT/capacity.log"
+  S="$OUT/capacity-summary.json"
+  pyj() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$S" "$1"; }
+  NIGHTS=$(pyj "','.join(s['windows']['hotel_nights'])")
+  CLINIC_DAY=$(pyj "s['windows']['clinic_day']")
+  NIGHTS_SQL="ARRAY['${NIGHTS//,/\',\'}']::date[]"
+  H_ACTIVE="('pending','confirmed','in_stay')"
+  A_ACTIVE="status NOT IN ('cancelled', 'no_show')"
+  q()  { compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "$1"; }
+  cq() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
+  ON_DAY="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$CLINIC_DAY'"
+  ON_DAY_U="u.resource_group = 'exam' AND (u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$CLINIC_DAY'"   # inside joins
+  {
+    for B in main "$CAP_BRANCH2"; do
+      # Hotel invariants: capacity convergence (no phantom stale rows), no overbook, no trigger drift, API == DB
+      verdict "[$B][hotel] no room-night above capacity (DB check)" "$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = '$B' AND booked > capacity")" 0
+      verdict "[$B][hotel] every room-night capacity matches hotel_room_capacity (no phantom race)" "$(q "SELECT count(*) FROM hotel_room_nights n JOIN hotel_room_capacity c ON c.branch_id = n.branch_id AND c.room_type = n.room_type WHERE n.branch_id = '$B' AND n.night = ANY($NIGHTS_SQL) AND n.capacity <> c.capacity")" 0
+      verdict "[$B][hotel] trigger booked equals active hotel_bookings (no drift)" "$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.branch_id = '$B' AND n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.branch_id = n.branch_id AND b.room_type = n.room_type AND b.status IN $H_ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")" 0
+      verdict "[$B][hotel] API net active bookings equal DB active rows" "$(q "SELECT count(*) FROM hotel_bookings WHERE branch_id = '$B' AND status IN $H_ACTIVE AND check_in = ANY($NIGHTS_SQL)")" "$(pyj "s['hotel']['active_ledger_by_branch']['$B']")"
+
+      # Clinic invariants: slot capacity convergence (no phantom stale slots), no overbook, no trigger drift, API == DB
+      verdict "[$B][clinic] no slot above capacity (DB check)" "$(cq "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = '$B' AND booked > capacity")" 0
+      verdict "[$B][clinic] every slot capacity matches branch/default capacity (no phantom race)" "$(cq "SELECT count(*) FROM appointment_slot_usage u JOIN appointment_resource_groups g ON g.resource_group = u.resource_group LEFT JOIN appointment_branch_capacity bc ON bc.branch_id = u.branch_id AND bc.resource_group = u.resource_group WHERE u.branch_id = '$B' AND $ON_DAY_U AND u.capacity <> coalesce(bc.capacity, g.capacity)")" 0
+      verdict "[$B][clinic] trigger booked equals active appointments (no drift)" "$(cq "SELECT count(*) FROM appointment_slot_usage u WHERE u.branch_id = '$B' AND $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.branch_id = u.branch_id AND a.$A_ACTIVE AND a.appointment_date = DATE '$CLINIC_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")" 0
+      verdict "[$B][clinic] API net active appointments equal DB active rows" "$(cq "SELECT count(*) FROM appointments WHERE branch_id = '$B' AND $A_ACTIVE AND appointment_date = DATE '$CLINIC_DAY'")" "$(pyj "s['clinic']['active_ledger_by_branch']['$B']")"
+    done
+
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); h=s["hotel"]; c=s["clinic"]
+v=lambda ok,m: print(("PASS " if ok else "FAIL ")+m)
+v(s["server_errors"]==0, "no 5xx, deadlock 40P01 or transport error (%d: %s)" % (s["server_errors"], s["server_error_samples"][:5]))
+v(s["rate_limited_429"]==0, "no 429 rate-limit interference (%d)" % s["rate_limited_429"])
+v(s["setup"]["final_errors"]==0 and not s["phase_errors"], "setup and phases completed cleanly (%s)" % s["phase_errors"])
+v(h["mutations"]["accepted_200"]>0 and h["mutations"]["rejected_zero_409"]>0 and h["mutations"]["accepted_zero_violation"]==0,
+  "hotel capacity mutations exercised both 200 and below-booked 409 (200=%d, zero409=%d, violations=%d)" % (h["mutations"]["accepted_200"], h["mutations"]["rejected_zero_409"], h["mutations"]["accepted_zero_violation"]))
+v(c["mutations"]["accepted_200"]>0 and c["mutations"]["rejected_zero_409"]>0 and c["mutations"]["accepted_zero_violation"]==0,
+  "clinic capacity mutations exercised both 200 and below-booked 409 (200=%d, zero409=%d, violations=%d)" % (c["mutations"]["accepted_200"], c["mutations"]["rejected_zero_409"], c["mutations"]["accepted_zero_violation"]))
+v(h["bookings"]["accepted_201"]>0 and h["cancels"]["ok_200"]>0,
+  "hotel wave actually raced bookings (%d) and cancels (%d)" % (h["bookings"]["accepted_201"], h["cancels"]["ok_200"]))
+v(c["bookings"]["accepted_201"]>0 and (c["cancels"]["ok_200"]+c["reschedules"]["ok_200"])>0,
+  "clinic wave actually raced bookings (%d), cancels (%d), reschedules (%d)" % (c["bookings"]["accepted_201"], c["cancels"]["ok_200"], c["reschedules"]["ok_200"]))' "$S"
+  } | tee "$OUT/capacity-verdict.txt"
+  end_scenario "$OUT/capacity-verdict.txt"
 fi
 
 echo "== fixture: $USERS owners through the API"
