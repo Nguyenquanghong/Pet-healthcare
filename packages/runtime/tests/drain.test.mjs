@@ -21,7 +21,7 @@ async function service(t){
   const agent=new http.Agent({keepAlive:true,maxSockets:1}),port=server.address().port;
   t.after(()=>{agent.destroy();server.closeAllConnections();rt.close();delete process.env.SHUTDOWN_TIMEOUT_MS;});
   const get=path=>new Promise((resolve,reject)=>{
-    http.get({host:'127.0.0.1',port,path,agent},res=>{res.resume();res.once('end',()=>resolve({status:res.statusCode,connection:res.headers.connection}));}).once('error',reject);
+    http.get({host:'127.0.0.1',port,path,agent},res=>{res.resume();res.once('end',()=>resolve({status:res.statusCode,connection:res.headers.connection,...(res.statusCode===503?{degraded:res.headers['x-service-degraded'],retryAfter:res.headers['retry-after']}:{})}));}).once('error',reject);
   });
   return {rt,server,get,started,release};
 }
@@ -37,7 +37,8 @@ test('a client polling on the connection of an in-flight request does not stretc
   const finished=await prompt(draining);polling=false;await poller;
   assert.equal(finished,true,'drain must not wait for SHUTDOWN_TIMEOUT_MS');
   assert.ok(refused.length>0,'the poller reached the draining service');
-  for(const response of refused)assert.deepEqual(response,{status:503,connection:'close'});
+  // The refusal says it is one instance draining (a caller may resend it elsewhere), not the service failing.
+  for(const response of refused)assert.deepEqual(response,{status:503,connection:'close',degraded:'draining',retryAfter:'1'});
 });
 
 test('a client that goes quiet after its in-flight request does not stretch the drain either',async t=>{

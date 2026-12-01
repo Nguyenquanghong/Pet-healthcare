@@ -69,6 +69,10 @@ export function requestScope(scope: RequestScope): RequestHandler {
     if (scope.isStopping()) {
       // Without this a polling client keeps its connection, and with it the drain, open until the deadline.
       res.set('Connection', 'close');
+      // Refused before any work, so any method may be sent again, to another instance. X-Service-Degraded marks a
+      // deliberate refusal by one instance, not an outage of the service: a caller's circuit breaker does not count it.
+      res.set('X-Service-Degraded', 'draining');
+      res.set('Retry-After', '1');
       res.status(503).json({ error: 'Service is draining.' });
       return;
     }

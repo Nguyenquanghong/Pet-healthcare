@@ -523,4 +523,18 @@ if [ "$FAULT" != none ]; then
   echo "== fault report ($FAULT, $ARCH)"
   # The verdict is the RESULT line (ISOLATED, NOT ISOLATED or INVALID); a run is not a failure of this script.
   python3 -I "$LOAD_DIR/fault-report.py" "$OUT" | tee "$OUT/fault-report.txt" || true
+  # Where the failed requests came from, so a fault run explains itself: Core's circuit transitions (fixed fields,
+  # with time), the clinic-gateway's upstream errors and the 503 answers per instance. No request data is kept.
+  {
+    echo "== circuit transitions (api, core-billing)"
+    compose logs -t --no-color api core-billing 2>/dev/null | grep -E '"code":"CIRCUIT_' || true
+    echo "== clinic-gateway upstream errors"
+    compose logs --no-color --no-log-prefix clinic-gateway 2>/dev/null \
+      | grep -oE 'connect\(\) failed \([0-9]+: [^)]*\)|upstream prematurely closed connection|upstream timed out \([0-9]+: [^)]*\)|no live upstreams' \
+      | sort | uniq -c || true
+    echo "== 503 answers per instance (api, clinic-api)"
+    compose logs --no-color --no-log-prefix api clinic-api 2>/dev/null | grep -F '"status":503' \
+      | grep -oE '"instance":"[^"]*"' | sort | uniq -c || true
+  } > "$OUT/fault-logs.txt"
+  cat "$OUT/fault-logs.txt"
 fi
