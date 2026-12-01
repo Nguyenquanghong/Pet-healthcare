@@ -1,9 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiClient } from "../../services/apiClient";
 import { useSession } from "../../store/SessionContext";
 import type { ApiSchemas } from "../../types/generated/api";
 import { MAIN_BRANCH_ID, type BranchOption } from "../../types/branch";
-import { defaultBranchId, scopedBranches } from "../../services/useBranches";
+import { scopedBranches, useBranchChoice } from "../../services/useBranches";
 import { BranchSelect } from "../../components/ui/BranchSelect";
 
 type SlotCapacity = ApiSchemas["SlotCapacity"];
@@ -24,7 +24,7 @@ export function SlotCapacityPanel({ branches }: { branches: BranchOption[] }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
-  const [branchId, setBranchId] = useState(() => defaultBranchId(scope));
+  const { branchId, setBranchId } = useBranchChoice(offered, scope);
   const [opened, setOpened] = useState(false);
   const latest = useRef(branchId);
 
@@ -38,6 +38,12 @@ export function SlotCapacityPanel({ branches }: { branches: BranchOption[] }) {
       setDrafts(Object.fromEntries(items.map(item => [item.resourceGroup, String(item.capacity)])));
     } catch (reason) { if (latest.current === branch) setError(reason instanceof Error ? reason.message : "Không tải được sức chứa khung giờ."); }
   };
+
+  // The choice moved to another offered branch after the panel opened (its default is not active): show that one.
+  useEffect(() => {
+    if (opened && latest.current !== branchId) { setItems(null); void load(branchId); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads the branch it is given
+  }, [opened, branchId]);
 
   const save = async (resourceGroup: string) => {
     const capacity = Number(drafts[resourceGroup]);

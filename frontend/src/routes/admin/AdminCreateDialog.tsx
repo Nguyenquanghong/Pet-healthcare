@@ -9,7 +9,7 @@ import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { SlotPicker } from "../../components/ui/SlotPicker";
 import { BranchSelect } from "../../components/ui/BranchSelect";
-import { defaultBranchId, scopedBranches, useBranches } from "../../services/useBranches";
+import { scopedBranches, useBranchChoice, useBranches } from "../../services/useBranches";
 import { useSession } from "../../store/SessionContext";
 import { appointmentServiceOptions, spaServiceOptions, hotelServiceOptions } from "../../data/services";
 import { apiClient } from "../../services/apiClient";
@@ -80,7 +80,7 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
   const scope = useSession().user?.branchIds;
   const { branches: allBranches } = useBranches({ enabled: kind !== "pet" });
   const branches = scopedBranches(allBranches, scope);
-  const [branchId, setBranchId] = useState(() => defaultBranchId(scope));
+  const { branchId, setBranchId, usable: branchUsable } = useBranchChoice(branches, scope);
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -118,6 +118,7 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
       if (petDraft.weightKg && (!Number.isFinite(Number(petDraft.weightKg)) || Number(petDraft.weightKg) <= 0)) return "Cân nặng phải lớn hơn 0.";
     } else {
       if (!pet) return "Chọn thú cưng thuộc đúng chủ nuôi.";
+      if (kind !== "pet" && !branchUsable) return "Không có chi nhánh đang hoạt động nào trong phạm vi của bạn để đặt.";
       if (kind === "appointment" && (!date || date < todayVietnam() || !time)) return "Chọn ngày từ hôm nay và giờ hẹn.";
       if (kind === "hotel" && (!checkIn || !checkOut || checkIn < todayVietnam() || !Number.isFinite(nights) || nights < 1))
         return "Chọn ngày nhận từ hôm nay và ngày trả sau ngày nhận ít nhất một đêm.";
