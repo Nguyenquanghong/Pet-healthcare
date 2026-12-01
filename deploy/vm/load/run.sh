@@ -281,7 +281,13 @@ for k in ("hotel","appointment","doctor"):
   if p["pairs"]: t(p["ok_one_201_one_409"]==p["pairs"] and p["both_accepted_violation"]==0, "cross-branch race %s: exactly one 201 and one 409 per pair (%d of %d, winners %s, other %s)" % (k, p["ok_one_201_one_409"], p["pairs"], p["winners"], p["other_combos"]))
 for k in ("hotel","appointment"):
   t(bool(f.get(k)) and f[k]["ok"], "main full, second branch still open and filled to its own capacity (%s)" % k)
-t(c["attempts"]>0 and c["after_accepted"]["accepted_violation"]==0 and not c["after_accepted"]["other"], "second branch refused after an accepted booking (%s)" % c["after_accepted"])
+ca=c["after_accepted"]
+t(ca["refused_409"]>0 and ca["accepted_violation"]==0 and ca["other"]==0, "second branch refused after an accepted booking (%s)" % ca)
+w=s["wave_a"]; odd={"%s/%s" % (k,b): x["other"] for k in ("hotel","vaccine") for b,x in w[k].items() if x["other"]}
+t(not odd and not c["after_refused"]["other"], "wave A answered only 201 or 409 (%s, cross after refused %s)" % (odd, c["after_refused"]["other"]))
+rc=s["read_check"]
+t(s["config"]["MB_READ_SECONDS"]<=0 or (rc["ok"]>0 and rc["doctor_ok"]>0), "reads answered 200 with a list (%d, scoped doctor %d)" % (rc["ok"], rc["doctor_ok"]))
+t(not rc["bad_status"] and rc["bad_shape"]==0 and rc["empty_in_scope"]==0, "reads: no 4xx or 429, no wrong shape, no empty list in scope (%s, shape %d, empty %d)" % (rc["bad_status"], rc["bad_shape"], rc["empty_in_scope"]))
 t(v["total"]==0, "client-side invariants (%s)" % v)
 for k,x in s["latency"]["reads_by_scope"].items(): print("INFO read %s p50 %s ms p95 %s ms (%d req, %s)" % (k, x["p50_ms"], x["p95_ms"], x["requests"], x["status"]))' "$S"
   } | tee "$OUT/multi-verdict.txt"

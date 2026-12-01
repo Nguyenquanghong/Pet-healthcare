@@ -103,6 +103,8 @@ const isErr = s => s === 0 || s >= 500;
 
 const notes = [], phaseErrors = {};
 const counters = { branch_mismatch: 0, read_scope_leaks: 0 };
+// Every list read must answer 200 with an items array (4xx/429 and a wrong shape are counted, not skipped).
+const readCheck = { ok: 0, doctor_ok: 0, bad_status: {}, bad_shape: 0, empty_in_scope: 0 };
 const hotelLedger = [], apptLedger = [];   // every 201 the API gave, whatever the phase
 
 const setupFail = message => { throw Object.assign(new Error(message), { setup: true }); };
@@ -365,9 +367,22 @@ await guard('read', async () => {
     for (let n = w; Date.now() < until; n++) {
       const t = targets[n % targets.length];
       const r = await call('read', 'GET', t.path + (t.plain ? '' : `?pageSize=20${t.branch ? '&branchId=' + t.branch : ''}`), { token: a.token, label: `GET ${t.path} actor=${a.name} branch=${t.branch ?? 'all'}` });
-      // Every row must belong to the branch asked for, or (a scoped doctor) to the doctor's branch, whatever was asked.
-      const allowed = t.plain ? null : a.scope ? [a.scope] : t.branch ? [t.branch] : null;
-      if (r.status === 200 && allowed && Array.isArray(r.json?.items) && r.json.items.some(row => !allowed.includes(row.branchId))) counters.read_scope_leaks++;
+      if (!isErr(r.status)) {
+        if (r.status !== 200) readCheck.bad_status[r.status] = (readCheck.bad_status[r.status] ?? 0) + 1;
+        else if (!t.plain) {
+          if (!Array.isArray(r.json?.items)) readCheck.bad_shape++;
+          else {
+            readCheck.ok++; if (a.name === 'doctor') readCheck.doctor_ok++;
+            // Rows belong to the branch asked for; a scoped doctor asking for another branch gets an empty list
+            // (the API answers 200 with no items, never rows of the doctor's own branch instead).
+            const outside = Boolean(a.scope && t.branch && t.branch !== a.scope);
+            const allowed = outside ? [] : a.scope ? [a.scope] : t.branch ? [t.branch] : null;
+            if (allowed && r.json.items.some(row => !allowed.includes(row.branchId))) counters.read_scope_leaks++;
+            // Both branches hold bookings by now, so a list within scope that comes back empty is a broken read.
+            if (!outside && r.json.items.length === 0) readCheck.empty_in_scope++;
+          }
+        }
+      }
       await sleep(READ_SLEEP_MS);
     }
   })())));
@@ -430,7 +445,7 @@ const summary = {
   wave_a: { hotel: waveStats.hotel, vaccine: waveStats.vaccine, accepted_room_nights_by_type_night: waveRoomNights, accepted_by_slot: waveSlots, cross_branch_second_try: cross },
   race, main_full_second_open: full,
   accepted: { by_branch: acceptedBy, by_phase: acceptedByPhase, total: { hotel_bookings: sumBy(Object.values(acceptedBy), x => x.hotel_bookings), hotel_room_nights: sumBy(Object.values(acceptedBy), x => x.hotel_room_nights), appointments: sumBy(Object.values(acceptedBy), x => x.appointments) } },
-  violations, unexpected, over_capacity_keys: overCapacity.slice(0, 10),
+  violations, unexpected, over_capacity_keys: overCapacity.slice(0, 10), read_check: readCheck,
   latency: {
     phases: Object.fromEntries(Object.entries(groupBy(calls, c => c.phase)).map(([k, v]) => [k, latency(v)])),
     endpoints: Object.fromEntries(Object.entries(byLabel).filter(([, v]) => v[0].phase !== 'read').map(([k, v]) => [k, latency(v)])),
