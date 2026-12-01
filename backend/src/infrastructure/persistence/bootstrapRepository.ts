@@ -76,7 +76,14 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
       tx.hotelBooking.count({ where: hotel }),
       this.clinical ? this.clinical.medicalCount(tx, own) : Promise.resolve(0),
       this.clinical ? this.clinical.imageCount(tx, ownerId, own) : Promise.resolve(0),
-      tx.dailyCareNote.count({ where: ownerId ? { booking: own, visibleToOwner: true } : {} }),
+      // A note has the branch of its booking: `hotel` (the owner's bookings and/or the branch filter) applies to
+      // it as it does to the hotel counts; an owner still sees only the notes made visible to them.
+      tx.dailyCareNote.count({
+        where: {
+          ...(ownerId ? { visibleToOwner: true } : {}),
+          ...(Object.keys(hotel).length ? { booking: hotel } : {}),
+        },
+      }),
       this.notifications ? this.notifications.count(tx, notificationsWhere) : Promise.resolve(0),
       tx.pet.groupBy({ by: ['species'], where: own, _count: true }),
       this.clinical ? this.clinical.appointmentStatus(tx, own) : Promise.resolve([]),

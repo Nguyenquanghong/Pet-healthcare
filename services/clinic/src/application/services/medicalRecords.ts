@@ -121,6 +121,7 @@ export class MedicalRecordsService {
         if (appointment.petId !== pet.id || appointment.ownerId !== pet.ownerId) {
           throw new BusinessError(422, 'Appointment does not belong to this pet and owner.');
         }
+        await records.ensureAppointmentUnlocked(appointment.id);
         branchId = appointment.branchId;
       }
       const created = await records.create(data, actor);

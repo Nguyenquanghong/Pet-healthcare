@@ -6,6 +6,7 @@ import type { PetValue } from '../../application/ports/pets.js';
 import type { InvoiceValue } from '../../application/ports/invoices.js';
 import { allowedActions, permissionsFor } from '@nipopeto/contracts';
 import type { Actor } from '../../domain/auth.js';
+import { branchScoped } from '../../domain/branchScope.js';
 
 // Who reads a booking: owners get the owner view; everyone gets the actions their
 // permissions allow (P01 allowedActions; the server still checks each one).
@@ -28,8 +29,13 @@ function publicUser(user: UserAccount) {
 }
 // AQ-05: the signed-in user also gets what the matrix lets them do, so clients hide
 // actions instead of hard-coding roles. Every request is still checked server-side.
+// M2.2: a scoped staff member or doctor also learns their branches, so forms default to one of them.
 export function sessionUser(user: UserAccount) {
-  return { ...publicUser(user), permissions: permissionsFor(user.role) };
+  return {
+    ...publicUser(user),
+    permissions: permissionsFor(user.role),
+    ...(branchScoped(user) ? { branchIds: user.branchIds } : {}),
+  };
 }
 
 export function ownerDto(user: UserAccount & { pets?: Array<{ id: string }>; _count?: { pets: number } }) {

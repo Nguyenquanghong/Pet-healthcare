@@ -43,6 +43,35 @@ test("medical link returns 404 for an absent appointment and permits standalone 
   assert.deepEqual(effects, { record: 1, completion: 0, notification: 1 });
 });
 
+test("M2.2: a doctor scoped to cn2 cannot link or complete an appointment of main; the answer matches an absent one", async () => {
+  const scoped = { ...doctor, branchIds: ["cn2"] };
+  const main = { id: "appointment-b", petId: "pet-a", ownerId: "owner-a", branchId: "main" };
+  const outside = medicalFixture(main);
+  await assert.rejects(outside.service.create(scoped, medicalInput), { status: 404, message: "Appointment not found." });
+  assert.deepEqual(outside.effects, { record: 0, completion: 0, notification: 0 });
+  const absent = medicalFixture(null);
+  await assert.rejects(absent.service.create(scoped, medicalInput), { status: 404, message: "Appointment not found." });
+  // The scope check comes before the pet/owner 422, so a foreign appointment of another branch stays hidden.
+  const foreign = medicalFixture({ ...main, petId: "pet-z", ownerId: "owner-z" });
+  await assert.rejects(foreign.service.create(scoped, medicalInput), { status: 404 });
+});
+
+test("M2.2: a doctor scoped to cn2 still completes their own branch; an unscoped actor or a row without a branch is unaffected", async () => {
+  const scoped = { ...doctor, branchIds: ["cn2"] };
+  const own = medicalFixture({ id: "appointment-b", petId: "pet-a", ownerId: "owner-a", branchId: "cn2" });
+  await own.service.create(scoped, medicalInput);
+  assert.deepEqual(own.effects, { record: 1, completion: 1, notification: 1 });
+  const chainWide = medicalFixture({ id: "appointment-b", petId: "pet-a", ownerId: "owner-a", branchId: "main" });
+  await chainWide.service.create(doctor, medicalInput);
+  assert.deepEqual(chainWide.effects, { record: 1, completion: 1, notification: 1 });
+  const unlabelled = medicalFixture({ id: "appointment-b", petId: "pet-a", ownerId: "owner-a" });
+  await unlabelled.service.create(doctor, medicalInput);
+  assert.equal(unlabelled.effects.completion, 1);
+  // A row with no branch counts as main, so a cn2 scope cannot reach it either.
+  const legacyRow = medicalFixture({ id: "appointment-b", petId: "pet-a", ownerId: "owner-a" });
+  await assert.rejects(legacyRow.service.create(scoped, medicalInput), { status: 404 });
+});
+
 test("public pet projection excludes internal notes and respects medical alert flag", () => {
   assert.equal(typeof serializers.publicPetDto, "function", "a dedicated public projection is required");
   const pet = {

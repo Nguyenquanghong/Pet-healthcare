@@ -19,7 +19,7 @@ class PrismaMedicalRecordRepository implements MedicalRecordRepository {
   }
   async findAppointment(id: string) {
     await this.client.$queryRaw`SELECT id FROM appointments WHERE id = ${id} FOR UPDATE`;
-    return this.client.appointment.findUnique({ where: { id }, select: { id: true, petId: true, ownerId: true } });
+    return this.client.appointment.findUnique({ where: { id }, select: { id: true, petId: true, ownerId: true, branchId: true } });
   }
   find(id: string) {
     return this.client.medicalRecord.findUnique({ where: { id } });

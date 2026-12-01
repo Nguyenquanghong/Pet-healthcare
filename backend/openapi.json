@@ -4021,6 +4021,9 @@
               "maxLength": 128
             },
             "description": "Optional database filter. Use all or omit for no filter."
+          },
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
           }
         ],
         "responses": {
@@ -5763,6 +5766,13 @@
               ]
             },
             "description": "AQ-05: only in session responses (login, register, /auth/me). What the shared permission matrix lets this role do; a UI hint, every request is still authorized by the server."
+          },
+          "branchIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "M2.2: present only for a staff member or doctor limited to some branches (absent = the whole chain)."
           }
         },
         "required": [

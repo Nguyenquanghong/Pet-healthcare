@@ -14,6 +14,8 @@ export type UserAccount = {
   createdAt: Date;
   updatedAt: Date;
   directoryRevision?: number;
+  // M2.2: the branches a staff member or doctor works at (empty = the whole chain).
+  branchIds?: string[];
 };
 
 export interface UserRepository {

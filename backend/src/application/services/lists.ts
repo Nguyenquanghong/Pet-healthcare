@@ -26,7 +26,7 @@ const allowed: Record<ListResource, string[]> = {
   hotelBookings: ['ownerId', 'petId', 'status', 'roomType', 'mode', 'branchId'],
   medicalRecords: ['ownerId', 'petId'],
   medicalImages: ['petId'],
-  dailyCareNotes: ['bookingId'],
+  dailyCareNotes: ['bookingId', 'branchId'],
   notifications: ['status', 'category'],
   invoices: ['ownerId', 'petId', 'status', 'bookingId', 'branchId'],
 };

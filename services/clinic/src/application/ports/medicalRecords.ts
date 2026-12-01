@@ -86,7 +86,11 @@ export type MedicalRevisionValue = {
 export interface MedicalRecordRepository {
   list(ownerId?: string, petId?: string): Promise<MedicalRecordValue[]>;
   findPet(id: string): Promise<{ id: string; ownerId: string; name: string } | null>;
+  // Locks the appointment row and reads it; it does not judge the billing state (see ensureAppointmentUnlocked).
   findAppointment(id: string): Promise<{ id: string; petId: string; ownerId: string; branchId: string } | null>;
+  // 409 while a billing reservation is HELD or INVOICED. Called after the scope and ownership checks, so an actor
+  // outside the appointment's branch gets 404 and never sees its billing state.
+  ensureAppointmentUnlocked(id: string): Promise<void>;
   // Unlocked read, so the doctor lookup can run before the record's transaction.
   appointmentDoctor(id: string): Promise<string | null>;
   findDoctor(id: string): Promise<{ id: string; fullName: string }>;

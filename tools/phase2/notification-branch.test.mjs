@@ -83,6 +83,7 @@ test('a medical record linked to a cn2 appointment carries that branch; one with
   const records = {
     findPet: async () => pet,
     findAppointment: async () => linked,
+    ensureAppointmentUnlocked: async () => {},
     appointmentDoctor: async () => 'doctor-1',
     findDoctor: async () => ({ id: 'doctor-1', fullName: 'Doctor' }),
     signer: () => ({ id: 'doctor-1', fullName: 'Doctor' }),
