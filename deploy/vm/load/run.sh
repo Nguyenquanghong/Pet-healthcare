@@ -23,9 +23,13 @@ SPAWN_RATE=20
 SCENARIO=steps
 SIZE=peak
 SERVER_CPUS_ARG=
+ARCH=split
+FAULT=none
 while [ $# -gt 0 ]; do
   case "$1" in
     --scenario) SCENARIO=${2:-}; shift 2 ;;
+    --arch) ARCH=${2:-}; shift 2 ;;
+    --fault) FAULT=${2:-}; shift 2 ;;
     --size) SIZE=${2:-}; shift 2 ;;
     --server-cpus) SERVER_CPUS_ARG=${2:-}; shift 2 ;;
     --stages) STAGES=${2:-}; shift 2 ;;
@@ -43,9 +47,23 @@ LOAD_BRANCHES=${LOAD_BRANCHES:-1} VAX_BRANCHES=${VAX_BRANCHES:-1}
 for n in "$LOAD_BRANCHES" "$VAX_BRANCHES"; do
   [[ "$n" =~ ^([1-9]|1[0-6])$ ]] || { echo "LOAD_BRANCHES and VAX_BRANCHES must be 1..16" >&2; exit 2; }
 done
+# Architecture comparison (steps only): --arch legacy runs Core alone with the clinical routes (the monolith
+# baseline, docker-compose.legacy.yml); --fault makes the clinical part fail mid-load in the same way on both:
+#   clinic-lock    the clinical tables (appointments, medical_records) locked ACCESS EXCLUSIVE for FAULT_SECONDS, in
+#                  the database that holds them (split: Clinic's; legacy: Core's, shared with everything else)
+#   clinic-restart the processes that serve the clinical routes restarted one by one (split: clinic-api; legacy: api)
+# starting FAULT_AT seconds into the load; fault-report.py then compares the clinical and the other requests.
+FAULT_AT=${FAULT_AT:-240} FAULT_SECONDS=${FAULT_SECONDS:-30}
+[[ "$ARCH" =~ ^(split|legacy)$ ]] && [[ "$FAULT" =~ ^(none|clinic-lock|clinic-restart)$ ]] \
+  && [[ "$FAULT_AT" =~ ^[0-9]+$ ]] && [[ "$FAULT_SECONDS" =~ ^[0-9]+$ ]] \
+  || { echo "--arch split|legacy, --fault none|clinic-lock|clinic-restart, FAULT_AT/FAULT_SECONDS seconds" >&2; exit 2; }
+[ "$SCENARIO" = steps ] || [ "$ARCH$FAULT" = splitnone ] || { echo "--arch legacy and --fault are for the steps run only" >&2; exit 2; }
+[ "$ARCH" = split ] || [ "$LOAD_BRANCHES" = 1 ] || { echo "--arch legacy has no branch capacity: use LOAD_BRANCHES=1" >&2; exit 2; }
 
+EXTRA=deploy/vm/load/docker-compose.load.yml
+[ "$ARCH" = legacy ] && EXTRA="$EXTRA deploy/vm/load/docker-compose.legacy.yml"
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
-  EXTRA_COMPOSE=deploy/vm/load/docker-compose.load.yml GRAFANA_PORT=3001   # the demo's Grafana keeps 3000
+  EXTRA_COMPOSE="$EXTRA" GRAFANA_PORT=3001   # the demo's Grafana keeps 3000
 . deploy/vm/lib.sh
 in_repo_root
 [ "$(id -u)" = 0 ] || fail "run with sudo."
@@ -77,9 +95,11 @@ LOAD_DIR=$PWD/deploy/vm/load
 demo() { PROJECT=pet-demo ENV_FILE=.env.docker EXTRA_COMPOSE= compose "$@"; }
 DEMO_RUNNING=$(docker ps -q --filter label=com.docker.compose.project=pet-demo | wc -l)
 SAMPLER=
+FAULT_PID=
 finish() {
   status=$?
   [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null || true
+  [ -n "$FAULT_PID" ] && kill "$FAULT_PID" 2>/dev/null || true   # a run stopped before its fault
   docker rm -f pet-load-gen pet-load-failover >/dev/null 2>&1 || true
   echo "== stopping pet-load (volumes kept)"
   compose stop >/dev/null 2>&1 || true
@@ -110,6 +130,12 @@ bash deploy/vm/install.sh --public-url "$BASE" --size "$SIZE" --image-port 8334 
   || { tail -n 30 "$OUT/install.log"; fail "pet-load did not start; see $OUT/install.log"; }
 grep -E '^(ok|FAIL)' "$OUT/install.log"
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
+if [ "$ARCH" = legacy ]; then
+  # Core already serves the clinical routes; the Clinic containers only had to start for the dependency chain. Stopped,
+  # they cannot be in the path (a request that still reached Clinic would fail) nor use CPU.
+  echo "== legacy: Core serves the clinical routes; stopping the Clinic containers (and core-billing, which calls Clinic)"
+  compose stop core-billing clinic-gateway clinic-api clinic-worker clinic-postgres >/dev/null
+fi
 
 # Scenario knobs set in the caller's environment (TET_*, VAX_*) reach the generator container.
 scenario_env() { local v; for v in "$@"; do [ -n "${!v:-}" ] && printf '%s\n' -e "$v"; done; return 0; }
@@ -407,6 +433,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,"branches":$LOAD_BRANCHES,
+ "arch":"$ARCH","fault":"$FAULT","fault_at":$FAULT_AT,"fault_seconds":$FAULT_SECONDS,"user_groups":$([ "$FAULT" = none ] && echo false || echo true),
  "size":"$SIZE","generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
@@ -428,22 +455,72 @@ SAMPLER=$!
 taskset -cp "$GEN_CPUS" "$SAMPLER" >/dev/null 2>&1 || true
 
 echo "== load: stages $STAGES users, $STAGE_SECONDS s each (about $(( $(tr ',' '\n' <<<"$STAGES" | wc -l) * STAGE_SECONDS / 60 )) min)"
+# The fault (if any) runs beside the load; fault.json keeps its wall-clock window for fault-report.py.
+wait_healthy() { local i; for i in $(seq 1 120); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null)" = healthy ] && return 0; sleep 1; done; return 1; }
+# The window is what actually happened, never when a command was issued: for the lock, from the moment the database
+# granted it to the moment before COMMIT (clock_timestamp() inside the transaction; containers share the host clock);
+# for the restart, from the first restart to the last replica healthy, each one checked to have a new start time. Any
+# doubt sets detail to something other than "ok", and fault-report.py then marks the run INVALID.
+fault_job() {
+  local start=0 end=0 detail=ok id service db out before after n=0
+  sleep "$FAULT_AT"
+  case "$FAULT" in
+    clinic-lock)
+      if [ "$ARCH" = split ]; then db=(clinic-postgres psql -U clinic -d nipopeto_clinic); else db=(postgres psql -U nipopeto -d nipopeto); fi
+      if out=$(compose exec -T "${db[@]}" -v ON_ERROR_STOP=1 -qtA -c "SET lock_timeout = '20s'" \
+        -c "BEGIN; LOCK TABLE appointments, medical_records IN ACCESS EXCLUSIVE MODE; SELECT 'locked ' || extract(epoch FROM clock_timestamp()); SELECT pg_sleep($FAULT_SECONDS); SELECT 'release ' || extract(epoch FROM clock_timestamp()); COMMIT;" \
+        2>"$OUT/fault.err"); then
+        start=$(sed -n 's/^locked \([0-9.]*\)$/\1/p' <<<"$out"); end=$(sed -n 's/^release \([0-9.]*\)$/\1/p' <<<"$out")
+        [ -n "$start" ] && [ -n "$end" ] || { detail="lock taken but its window was not read"; start=0; end=0; }
+      else
+        detail="lock failed: $(head -c 200 "$OUT/fault.err" | tr -d '"\n')"
+      fi ;;
+    clinic-restart)
+      if [ "$ARCH" = split ]; then service=clinic-api; else service=api; fi
+      start=$(date +%s.%N)
+      for id in $(compose ps -q "$service"); do
+        n=$((n + 1))
+        before=$(docker inspect -f '{{.State.StartedAt}}' "$id")
+        docker restart -t 10 "$id" >/dev/null && wait_healthy "$id" || { detail="$service $id did not come back healthy"; continue; }
+        after=$(docker inspect -f '{{.State.StartedAt}}' "$id")
+        [ "$after" != "$before" ] || detail="$service $id was not restarted"
+      done
+      end=$(date +%s.%N)
+      [ "$n" -ge 2 ] || detail="expected at least 2 $service replicas, found $n" ;;
+  esac
+  printf '{"fault":"%s","arch":"%s","start":%s,"end":%s,"detail":"%s"}\n' "$FAULT" "$ARCH" "$start" "$end" "$detail" > "$OUT/fault.json"
+}
+if [ "$FAULT" != none ]; then fault_job & FAULT_PID=$!; fi
 set +e
 docker run --rm --name pet-load-gen --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
   -e LOAD_FIXTURE=/out/fixture.json -e LOAD_REQUESTS=/out/requests.csv -e LOAD_START_FILE=/out/start.txt \
   -e LOAD_STAGES="$STAGES" -e LOAD_STAGE_SECONDS="$STAGE_SECONDS" -e LOAD_SPAWN_RATE="$SPAWN_RATE" -e LOAD_GEN_PROCS="$GEN_PROCS" \
-  -e LOAD_BRANCHES="$LOAD_BRANCHES" \
+  -e LOAD_BRANCHES="$LOAD_BRANCHES" -e LOAD_USER_GROUPS="$([ "$FAULT" = none ] && echo 0 || echo 1)" \
   pet-load-locust:2.44.4 locust -f /load/locustfile.py --headless --host "$BASE" --only-summary $([ "$GEN_PROCS" -gt 1 ] && echo --processes "$GEN_PROCS") > "$OUT/locust.log" 2>&1
 echo "locust exit $? (non-zero when any request failed)" >> "$OUT/locust.log"
+[ -n "$FAULT_PID" ] && wait "$FAULT_PID"
+FAULT_PID=
 set -e
 kill "$SAMPLER" 2>/dev/null || true; SAMPLER=
 
 echo "== report"
 python3 -I "$LOAD_DIR/analyze.py" "$OUT" | tee "$OUT/summary.txt"
 # Where the load's bookings (the 2099+ grid) landed, per branch, and whether any slot went above its capacity.
-compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -F ' ' -c \
-  "SELECT 'INFO branch ' || branch_id || ': ' || count(*) || ' appointments booked by the load' FROM appointments WHERE appointment_date >= DATE '2099-01-01' GROUP BY branch_id ORDER BY branch_id" \
-  | tee -a "$OUT/summary.txt" || true
-compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -c \
-  "SELECT 'INFO slots above capacity: ' || count(*) FROM appointment_slot_usage WHERE booked > capacity" | tee -a "$OUT/summary.txt" || true
+if [ "$ARCH" = split ]; then
+  compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -F ' ' -c \
+    "SELECT 'INFO branch ' || branch_id || ': ' || count(*) || ' appointments booked by the load' FROM appointments WHERE appointment_date >= DATE '2099-01-01' GROUP BY branch_id ORDER BY branch_id" \
+    | tee -a "$OUT/summary.txt" || true
+  compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -c \
+    "SELECT 'INFO slots above capacity: ' || count(*) FROM appointment_slot_usage WHERE booked > capacity" | tee -a "$OUT/summary.txt" || true
+else
+  # Legacy: the bookings are in Core's database; a reply from Clinic here would mean Clinic was still in the path.
+  compose exec -T postgres psql -U nipopeto -d nipopeto -tA -c \
+    "SELECT 'INFO legacy: ' || count(*) || ' appointments booked by the load in Core''s database' FROM appointments WHERE appointment_date >= DATE '2099-01-01'" \
+    | tee -a "$OUT/summary.txt" || true
+fi
+if [ "$FAULT" != none ]; then
+  echo "== fault report ($FAULT, $ARCH)"
+  # The verdict is the RESULT line (ISOLATED, NOT ISOLATED or INVALID); a run is not a failure of this script.
+  python3 -I "$LOAD_DIR/fault-report.py" "$OUT" | tee "$OUT/fault-report.txt" || true
+fi

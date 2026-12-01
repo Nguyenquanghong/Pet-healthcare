@@ -16,14 +16,15 @@ env_set() {
   if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; fi
 }
 
-# EXTRA_COMPOSE: one more overlay, used only by the load project (deploy/vm/load/run.sh).
+# EXTRA_COMPOSE: more overlays (space-separated paths), used only by the load project (deploy/vm/load/run.sh).
 # TLS_DOMAIN in the env file (install.sh --public-url https://...) adds the HTTPS overlay.
 compose() {
-  local tls=
+  local tls= f extra=()
   [ -f "$ENV_FILE" ] && [ -n "$(env_get TLS_DOMAIN)" ] && tls=deploy/vm/docker-compose.tls.yml
+  for f in ${EXTRA_COMPOSE:-}; do extra+=(-f "$f"); done
   docker compose -p "$PROJECT" --env-file "$ENV_FILE" \
     -f docker-compose.yml -f docker-compose.phase2.yml -f deploy/vm/docker-compose.vm.yml \
-    ${tls:+-f "$tls"} ${EXTRA_COMPOSE:+-f "$EXTRA_COMPOSE"} "$@"
+    ${tls:+-f "$tls"} ${extra[@]+"${extra[@]}"} "$@"
 }
 
 in_repo_root() {

@@ -40,6 +40,7 @@ BRANCH_COUNT = int(os.environ.get('LOAD_BRANCHES', '1'))
 if not 1 <= BRANCH_COUNT <= 16:
     raise SystemExit('LOAD_BRANCHES must be 1..16')
 BRANCHES = ['main'] + [f'cn{k}' for k in range(2, BRANCH_COUNT + 1)]
+USER_GROUPS = os.environ.get('LOAD_USER_GROUPS', '0') == '1'
 
 
 def worker():
@@ -149,3 +150,18 @@ class Owner(FastHttpUser):
     def rescue(self):
         self.call('POST', f"/api/public/pets/{self.fixture['qrToken']}/rescue-reports", 'POST rescue report', 201,
                   {'finderPhone': f'0{next(PHONES):09d}', 'location': 'Công viên gần nhà'}, auth=False)
+
+
+# Fault runs (run.sh --fault): LOAD_USER_GROUPS=1 splits the same mix into two independent groups of users, so a user
+# waiting on a stalled clinical request never stops sending the other requests (with one mixed user it would, and the
+# other routes would look protected partly because they got less load). Same task weights inside each group; the group
+# sizes follow the mix (clinical tasks 6 of 14, the others 8 of 14).
+Owner.abstract = USER_GROUPS
+if USER_GROUPS:
+    class ClinicalOwner(Owner):
+        weight = 6
+        tasks = {Owner.appointments: 2, Owner.medical: 2, Owner.book: 2}
+
+    class OtherOwner(Owner):
+        weight = 8
+        tasks = {Owner.pets: 4, Owner.hotel: 1, Owner.invoices: 1, Owner.notifications: 1, Owner.rescue: 1}
