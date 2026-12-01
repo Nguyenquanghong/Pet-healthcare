@@ -1,8 +1,32 @@
 # Chạy thử VNPay Sandbox
 
-**Dành cho pha sau. Pha 1 hiện dùng chuyển khoản thủ công và thanh toán tại cửa hàng; không cần làm các bước bên dưới để demo pha 1.** VNPay tắt mặc định với `VNPAY_ENABLED=false`. Giữ tài liệu này để tiếp tục tích hợp khi triển khai pha sau.
+VNPay tắt mặc định với `VNPAY_ENABLED=false`. Chỉ bật khi có TmnCode/HashSecret của merchant Sandbox; chuyển khoản thủ công và thanh toán tại cửa hàng vẫn có thể dùng riêng.
 
 Hướng dẫn cho ứng dụng hiện tại: tiền VND, hóa đơn sau khi hoàn tất dịch vụ. Sandbox không thu tiền thật. Không nhập tài khoản ngân hàng bất kỳ để thay thế mã merchant/khóa ký.
+
+## Docker Compose kèm ngrok (bản demo nhóm)
+
+Dùng [hướng dẫn ngrok Docker trong README](README.md#chia-sẻ-bản-demo-và-nhận-vnpay-ipn-bằng-ngrok-trong-docker) để chuẩn bị private `.env.docker`, rồi thêm `docker-compose.ngrok.yml` sau hai file Compose của pha 2. Ngrok chuyển tới `frontend:8080`, frontend chuyển `/api/` tới backend.
+
+```dotenv
+NGROK_DOMAIN=<hostname ngrok được cấp, không có https://>
+NGROK_AUTHTOKEN=<token ngrok của người chạy>
+VNPAY_ENABLED=true
+VNPAY_TMN_CODE=<mã merchant được cấp>
+VNPAY_HASH_SECRET=<khóa ký được cấp>
+```
+
+Với overlay này, Return URL và CORS được ghép tự động từ `NGROK_DOMAIN`. Khi đăng ký merchant như biểu mẫu VNPay, điền:
+
+| Ô | Địa chỉ |
+| --- | --- |
+| Website | `https://<NGROK_DOMAIN>` |
+| IPN URL | `https://<NGROK_DOMAIN>/api/payments/vnpay/ipn` |
+| Return URL (backend tự gửi khi tạo thanh toán) | `https://<NGROK_DOMAIN>/owner/billing` |
+
+Người khác chạy cùng mã nguồn phải có cấu hình riêng trên máy họ. Khi đổi domain, cập nhật Website/IPN với VNPay theo cấu hình merchant và khởi động lại Compose để nhận Return URL mới. Đăng nhập ứng dụng bằng chính origin HTTPS dùng làm Return URL để giữ phiên chủ nuôi sau thanh toán. Mã nguồn không mang theo database, token ngrok hay khóa merchant của người khác.
+
+Trong nhóm, nên dùng một máy demo với một merchant/IPN đã đăng ký. Các máy phát triển có thể chạy Docker riêng. Nếu nhiều thành viên đồng thời kiểm thử thanh toán với các database khác nhau, dùng merchant/IPN riêng cho từng môi trường; callback của một merchant phải về đúng nơi có giao dịch của merchant đó.
 
 ## 1. Đăng ký merchant thử nghiệm
 

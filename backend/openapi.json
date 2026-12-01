@@ -2247,6 +2247,16 @@
           },
           {
             "$ref": "#/components/parameters/BranchIdFilter"
+          },
+          {
+            "name": "appointmentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "Filter invoices by the exact appointment ID; owner access remains scoped to the authenticated owner."
           }
         ]
       },

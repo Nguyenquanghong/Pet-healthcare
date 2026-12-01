@@ -44,6 +44,8 @@ export function AdminBillingPage() {
   const canCollect = useSession().can("billing.manage");
   const [searchParams] = useSearchParams();
   const initialHotelBookingId = searchParams.get("hotelBookingId");
+  const initialAppointmentId = searchParams.get("appointmentId");
+  const initialSourceKey = initialAppointmentId ? `appointment:${initialAppointmentId}` : initialHotelBookingId ? `hotel_booking:${initialHotelBookingId}` : "";
 
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -54,11 +56,15 @@ export function AdminBillingPage() {
   const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
   const [historyError, setHistoryError] = useState("");
   const list = usePagedList<Invoice>("/invoices", { q: searchQuery, status: statusFilter, branchId: branchFilter });
-  const lookup = usePagedList<Invoice>("/invoices", { bookingId: initialHotelBookingId ?? undefined }, Boolean(initialHotelBookingId));
+  // The lookup of one service's invoice (from the appointment or stay page) ignores the branch filter.
+  const lookup = usePagedList<Invoice>("/invoices", {
+    appointmentId: initialAppointmentId ?? undefined,
+    bookingId: initialAppointmentId ? undefined : initialHotelBookingId ?? undefined,
+  }, Boolean(initialSourceKey));
   const invoices = list.items, setInvoices = list.setItems, loading = list.loading, loadError = list.error;
   const selectedInvoice = [...invoices, ...lookup.items].find(invoice => invoice.id === selectedId);
   const pets = [...list.related.pets, ...lookup.related.pets], owners = [...list.related.owners, ...lookup.related.owners];
-  const [issuing, setIssuing] = useState(Boolean(initialHotelBookingId));
+  const [issuing, setIssuing] = useState(Boolean(initialSourceKey));
   const [paymentInvoice, setPaymentInvoice] = useState<Invoice | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentError, setPaymentError] = useState("");
@@ -69,10 +75,11 @@ export function AdminBillingPage() {
 
   const loadInvoices = list.reload;
   useEffect(() => {
-    if (!initialHotelBookingId) return;
-    const existing = lookup.items.find(item => item.hotelBookingId === initialHotelBookingId);
+    if (!initialSourceKey || lookup.loading || lookup.error) return;
+    const existing = lookup.items.find(item => initialAppointmentId
+      ? item.appointmentId === initialAppointmentId : item.hotelBookingId === initialHotelBookingId);
     if (existing) { setIssuing(false); setSelectedId(existing.id); }
-  }, [initialHotelBookingId, lookup.items]);
+  }, [initialSourceKey, initialAppointmentId, initialHotelBookingId, lookup.items, lookup.loading, lookup.error]);
   useEffect(() => {
     if (!selectedId) return;
     let active = true;
@@ -129,8 +136,10 @@ export function AdminBillingPage() {
       </div>
       {loadError && <p role="alert" className="mb-4 text-rose-700">{loadError}</p>}
       {loading && <p role="status" className="mb-4">Đang tải hóa đơn...</p>}
-      {issuing && !loading && <InvoiceIssueForm invoices={invoices} initialSourceKey={initialHotelBookingId ? `hotel_booking:${initialHotelBookingId}` : ""} onClose={() => setIssuing(false)} onCreated={invoice => {
-        setInvoices(previous => [invoice, ...previous]); setIssuing(false); toast("Đã lưu hóa đơn chờ thanh toán.");
+      {initialSourceKey && lookup.loading && <p role="status">Đang kiểm tra hóa đơn của dịch vụ...</p>}
+      {initialSourceKey && lookup.error && <p role="alert" className="mb-4 text-rose-700">Chưa kiểm tra được hóa đơn của dịch vụ. <button className="underline" onClick={() => void lookup.reload()}>Thử lại</button></p>}
+      {canCollect && issuing && !loading && (!initialSourceKey || (!lookup.loading && !lookup.error && lookup.items.length === 0)) && <InvoiceIssueForm invoices={invoices} initialSourceKey={initialSourceKey} onClose={() => setIssuing(false)} onCreated={invoice => {
+        setInvoices(previous => [invoice, ...previous]); setIssuing(false); setSelectedId(invoice.id); toast("Đã lưu hóa đơn chờ thanh toán.");
         void list.reload().catch(() => undefined);
       }} />}
       {paymentInvoice && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
@@ -494,6 +503,13 @@ export function AdminBillingPage() {
             </div>
 
             <div className="pt-4 border-t border-slate-100 text-right print:hidden">
+              {canCollect && selectedInvoice.paymentStatus === "unpaid" && selectedInvoice.paymentChannel !== "online" && (
+                <button className="mr-2 rounded-xl bg-primary px-5 py-2 text-sm font-bold text-white" onClick={() => {
+                  setPaymentInvoice(selectedInvoice);
+                  setPaymentMethod(selectedInvoice.paymentChannel === "bank_transfer" ? "bank_transfer" : "cash");
+                  setPaymentError(""); setSelectedId(null);
+                }}>Xác nhận thu tiền</button>
+              )}
               <button
                 onClick={() => setSelectedId(null)}
                 className="rounded-xl bg-slate-900 px-5 py-2 text-sm font-bold text-white hover:bg-slate-800"

@@ -3,6 +3,20 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { ClinicInbox } from '../../services/clinic/dist/infrastructure/messaging/inbox.js';
 import { classifyClinicFailure } from '../../services/clinic/dist/infrastructure/messaging/messagingErrors.js';
+import { applyBillingTerminal } from '../../services/clinic/dist/infrastructure/persistence/runtimeBilling.js';
+
+test('conflicting durable billing outcomes go straight to DLQ; missing reservation and outages remain retryable', async () => {
+  const tx = {
+    $queryRaw: async () => [],
+    appointmentBillingTerminal: { findUnique: async () => ({ appointmentId: 'appointment', state: 'ABORTED', invoiceId: null }) },
+  };
+  const error = await applyBillingTerminal(tx, 'operation', { state: 'COMMITTED', appointmentId: 'appointment', invoiceId: 'invoice' }).then(() => null, e => e);
+  assert.equal(error?.message, 'BILLING_TERMINAL_CONFLICT');
+  assert.equal(classifyClinicFailure(error), 'permanent');
+  for (const code of ['BILLING_RESERVATION_REQUIRED', 'ECONNREFUSED', 'ETIMEDOUT']) {
+    assert.equal(classifyClinicFailure(new Error(code)), 'transient');
+  }
+});
 
 // K4 C4: what Clinic's real inbox does with a billing event that names no appointment. Nothing can heal such an event,
 // so the inbox refuses it before it opens a transaction or writes an InboxEvent row, and the broker dead-letters it at
