@@ -25,10 +25,13 @@ model Notification {
   relatedAppointmentId String?
   relatedBookingId String?
   sentByStaffId String?
+  // M2.3: null = the main branch or chain-wide (every row written before M2.3); set only for another branch.
+  branchId String?
   createdAt DateTime @default(now())
   sentAt DateTime @default(now())
   @@index([recipientOwnerId, createdAt, id])
   @@index([recipientRole, createdAt, id])
+  @@index([recipientRole, branchId, createdAt, id])
   @@map("notifications")
 }
 model RequestDedup {

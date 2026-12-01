@@ -109,12 +109,14 @@ export class MedicalRecordsService {
       internalNote: optionalText(input.internalNote, 'Internal note'),
     };
     return this.deps.unitOfWork.run(async ({ records, notifications }) => {
+      let branchId: string | undefined;
       if (data.appointmentId) {
         const appointment = await records.findAppointment(data.appointmentId);
         if (!appointment) throw new BusinessError(404, 'Appointment not found.');
         if (appointment.petId !== pet.id || appointment.ownerId !== pet.ownerId) {
           throw new BusinessError(422, 'Appointment does not belong to this pet and owner.');
         }
+        branchId = appointment.branchId;
       }
       const created = await records.create(data, actor);
       if (created.appointmentId) await records.completeAppointment(created.appointmentId, actor);
@@ -127,6 +129,7 @@ export class MedicalRecordsService {
         actionUrl: '/owner/medical-records',
         relatedPetId: pet.id,
         relatedAppointmentId: created.appointmentId,
+        branchId,
       });
       return created;
     });

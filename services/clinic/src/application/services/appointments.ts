@@ -139,6 +139,7 @@ export class AppointmentService {
         actionUrl: '/admin/appointments',
         relatedPetId: pet.id,
         relatedAppointmentId: created.id,
+        branchId: branch.branchId,
       });
       return created;
     });
@@ -254,6 +255,7 @@ export class AppointmentService {
       actionUrl: isSpa ? '/owner/spa-booking' : '/owner/appointments',
       relatedPetId: item.appointment.petId,
       relatedAppointmentId: item.appointment.id,
+      branchId: item.appointment.branchId,
     });
   }
 }

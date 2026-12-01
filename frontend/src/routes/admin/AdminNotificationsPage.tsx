@@ -20,6 +20,8 @@ import { AdminLayout } from "../../components/layout/admin/AdminLayout";
 import { useAppStore } from "../../store/AppStoreProvider";
 import type { Notification } from "../../types/notification";
 import { newRequestKey } from "../../services/requestKey";
+import { branchName, useBranches } from "../../services/useBranches";
+import { BranchBadge, BranchFilter } from "../../components/ui/BranchSelect";
 
 const TEMPLATES = [
   {
@@ -74,7 +76,12 @@ export function AdminNotificationsPage() {
   const sending = useRef(false);
   const sendRequest = useRef<{ fingerprint: string; key: string } | null>(null);
 
-  const list = usePagedList<Notification>("/notifications", {}, activeTab === "inbox", { pollMs: 5000 });
+  // M2.3: "all" (the default) adds no branchId, so the polled request is unchanged. The branch list
+  // loads only on first use of the filter (guardrail 7); the unread badge stays chain-wide.
+  const [branchFilter, setBranchFilter] = useState("all");
+  const [branchesWanted, setBranchesWanted] = useState(false);
+  const { branches } = useBranches({ enabled: branchesWanted });
+  const list = usePagedList<Notification>("/notifications", { branchId: branchFilter }, activeTab === "inbox", { pollMs: 5000 });
   const adminNotifications = list.items;
   const unread = useNotificationCount();
   const unreadAdminCount = unread.error ? null : unread.data?.unread ?? null;
@@ -164,6 +171,7 @@ export function AdminNotificationsPage() {
       {/* TAB 1: Admin Inbox */}
       {activeTab === "inbox" && (
         <div className="space-y-3 max-w-4xl">
+          <BranchFilter id="notification-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} onActivate={() => setBranchesWanted(true)} />
           {adminNotifications.length === 0 && (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white py-16 text-center">
               <Bell size={40} className="text-slate-300 mb-3" />
@@ -210,6 +218,7 @@ export function AdminNotificationsPage() {
                     <span className="flex items-center gap-1.5 text-xs text-slate-400 font-medium">
                       <Clock size={12} />
                       {timeAgo(n.createdAt)}
+                      <BranchBadge name={branchName(branches, n.branchId ?? undefined)} />
                     </span>
 
                     {n.actionUrl && (

@@ -79,6 +79,8 @@ export interface HotelNotificationWriter {
     actionUrl: string;
     relatedPetId: string;
     relatedBookingId: string;
+    // M2.3: the branch of the stay; the outbox sends it only when it is not main.
+    branchId?: string;
   }): Promise<void>;
 }
 

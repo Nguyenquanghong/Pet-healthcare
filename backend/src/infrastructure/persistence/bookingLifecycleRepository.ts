@@ -103,6 +103,7 @@ export class PrismaHotelLifecycleStore implements BookingLifecycleStore {
             relatedPetId: booking.petId,
             relatedBookingId: id,
             actionUrl: recipientRole === 'admin' ? '/admin/appointments' : '/owner/hotel-booking',
+            branchId: booking.branchId,
           });
         },
       });

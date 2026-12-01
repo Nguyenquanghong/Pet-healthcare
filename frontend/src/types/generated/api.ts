@@ -194,6 +194,8 @@ export interface ApiSchemas {
     relatedAppointmentId: string | null;
     relatedBookingId: string | null;
     sentByStaffId: string | null;
+    /** M2.3: set only for a branch other than main; null or absent = main or chain-wide. */
+    branchId?: string | null;
     createdAt: string;
     sentAt: string;
   };

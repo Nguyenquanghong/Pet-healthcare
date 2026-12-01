@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from './generated/client/index.js';
 import {
+  BRANCH_ID_PATTERN,
+  DEFAULT_BRANCH_ID,
   hotelStatusUpdates,
   isNotificationCategory,
   notificationCategoryCounts,
@@ -35,6 +37,7 @@ function parseQuery(raw: Record<string, unknown>) {
     id?: string;
     status?: string;
     category?: NotificationCategory;
+    branchId?: string;
   } = {
     page: integer('page', 1, 1_000_000),
     pageSize: integer('pageSize', 20, 100),
@@ -53,8 +56,21 @@ function parseQuery(raw: Record<string, unknown>) {
     if (key === 'category') query.category = value as NotificationCategory;
     else query[key] = value;
   }
+  query.branchId = parseBranchId(raw.branchId);
   return query;
 }
+// M2.3: absent, empty or `all` = every branch (unchanged); a slug names one branch.
+function parseBranchId(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string') throw new ApiError(422, 'Invalid branchId.');
+  const value = raw.trim();
+  if (!value || value === 'all') return undefined;
+  if (!BRANCH_ID_PATTERN.test(value)) throw new ApiError(422, 'Invalid branchId.');
+  return value;
+}
+// Rows written before M2.3 and rows of the main branch carry no branchId (NULL), so `main` matches both.
+const branchScope = (branchId: string): Prisma.NotificationWhereInput =>
+  branchId === DEFAULT_BRANCH_ID ? { OR: [{ branchId: null }, { branchId: DEFAULT_BRANCH_ID }] } : { branchId };
 const scope = (actor: Actor): Prisma.NotificationWhereInput =>
   actor.role === 'owner' ? { recipientOwnerId: actor.sub } : { recipientRole: 'admin' };
 const related = () => ({
@@ -79,6 +95,7 @@ export class Notifications {
         const tabs: Prisma.NotificationWhereInput = {
           ...scope(actor),
           ...(query.id ? { id: query.id } : {}),
+          ...(query.branchId ? { AND: [branchScope(query.branchId)] } : {}),
           ...(query.q
             ? {
                 OR: [

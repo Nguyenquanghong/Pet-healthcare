@@ -61,6 +61,7 @@ export class PrismaHotelPendingExpiryStore implements HotelPendingExpiryStore {
         relatedPetId: booking.petId,
         relatedBookingId: id,
         actionUrl: '/owner/hotel-booking',
+        branchId: booking.branchId,
       });
       return true;
     });

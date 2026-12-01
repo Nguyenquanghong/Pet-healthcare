@@ -8,13 +8,14 @@ import pricing from '../../domain/pricing.json' with { type: 'json' };
 import { money, lines } from '../../domain/billing/charges.js';
 
 // The owner's notice that a new invoice waits for payment.
-const paymentRequested = (ownerId: string, invoiceCode: string, totalAmount: number) => ({
+const paymentRequested = (ownerId: string, invoiceCode: string, totalAmount: number, branchId: string) => ({
   recipientOwnerId: ownerId,
   recipientRole: 'owner',
   type: 'invoice_requested',
   title: 'Yêu cầu thanh toán',
   message: `Hóa đơn ${invoiceCode}: ${totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
   actionUrl: '/owner/billing',
+  branchId,
 });
 
 export class InvoicesService {
@@ -115,7 +116,7 @@ export class InvoicesService {
         items,
         notes: typeof input.notes === 'string' ? input.notes.trim() || null : null,
       });
-      await tx.notify(paymentRequested(source.ownerId, invoice.invoiceCode, totalAmount));
+      await tx.notify(paymentRequested(source.ownerId, invoice.invoiceCode, totalAmount, invoice.branchId));
       return invoice;
     });
   }

@@ -91,6 +91,7 @@ export class AppointmentInvoices {
               title: 'Yêu cầu thanh toán',
               message: `Hóa đơn ${invoice.invoiceCode}: ${c.totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
               actionUrl: '/owner/billing',
+              branchId: snapshot.branchId,
             });
           }
         }

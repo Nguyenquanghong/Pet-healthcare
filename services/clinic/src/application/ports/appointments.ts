@@ -57,6 +57,8 @@ export type NotificationDraft = {
   actionUrl: string;
   relatedPetId: string;
   relatedAppointmentId: string;
+  // M2.3: the branch of the appointment; the outbox sends it only when it is not main.
+  branchId?: string;
 };
 
 export interface AppointmentRepository {

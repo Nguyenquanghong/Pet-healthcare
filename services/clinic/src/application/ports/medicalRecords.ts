@@ -86,7 +86,7 @@ export type MedicalRevisionValue = {
 export interface MedicalRecordRepository {
   list(ownerId?: string, petId?: string): Promise<MedicalRecordValue[]>;
   findPet(id: string): Promise<{ id: string; ownerId: string; name: string } | null>;
-  findAppointment(id: string): Promise<{ id: string; petId: string; ownerId: string } | null>;
+  findAppointment(id: string): Promise<{ id: string; petId: string; ownerId: string; branchId: string } | null>;
   // Unlocked read, so the doctor lookup can run before the record's transaction.
   appointmentDoctor(id: string): Promise<string | null>;
   findDoctor(id: string): Promise<{ id: string; fullName: string }>;
@@ -117,6 +117,8 @@ export interface MedicalNotificationWriter {
     actionUrl: string;
     relatedPetId: string;
     relatedAppointmentId: string | null;
+    // M2.3: the branch of the linked appointment (absent without one); sent only when it is not main.
+    branchId?: string;
   }): Promise<void>;
 }
 

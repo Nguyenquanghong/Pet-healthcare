@@ -11,6 +11,15 @@ test('notification payload preserves owner/admin scope and legacy metadata witho
   for (const patch of [{ recipientOwnerId: null }, { recipientRole: null }, { recipientRole: 'doctor' }, { status: 'pending' }, { createdAt: 'bad' }, { internalNote: 'private' }, { passwordHash: 'private' }]) assert.throws(() => parseEnvelope(JSON.stringify({ ...owner, payload: { ...owner.payload, ...patch } })));
   assert.throws(() => parseEnvelope(JSON.stringify({ ...admin, payload: { ...admin.payload, recipientOwnerId: 'owner' } })));
 });
+test('M2.3 notification payload: optional branch slug; absent stays valid (main / chain-wide)', () => {
+  const admin = { ...valid, eventType: 'notification.requested.v1', payload: { notificationId: 'n', recipientOwnerId: null, recipientRole: 'admin', title: 'Fixture', message: 'Fixture' } };
+  for (const branchId of [undefined, 'cn2', 'main']) {
+    const event = { ...admin, payload: { ...admin.payload, ...(branchId ? { branchId } : {}) } };
+    assert.deepEqual(parseEnvelope(JSON.stringify(event)), event);
+  }
+  for (const branchId of [null, '', 'x', 'CN2', 'cn 2', 7, 'a'.repeat(41)])
+    assert.throws(() => parseEnvelope(JSON.stringify({ ...admin, payload: { ...admin.payload, branchId } })), JSON.stringify(branchId));
+});
 test('AQ-05 session revocation: Core user aggregate, version = whole epoch second of revokedBefore, two-field payload', () => {
   const at = '2026-10-23T01:02:03.456Z', revoked = { ...valid, eventType: 'identity.sessions-revoked.v1', aggregateType: 'user', aggregateId: 'u1',
     aggregateVersion: Math.floor(Date.parse(at) / 1000), payload: { userId: 'u1', revokedBefore: at } };

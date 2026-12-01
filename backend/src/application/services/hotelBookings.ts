@@ -156,6 +156,7 @@ export class HotelBookingsService {
         actionUrl: '/admin/hotel-bookings',
         relatedPetId: pet.id,
         relatedBookingId: created.id,
+        branchId,
       });
       return created;
     });
@@ -205,6 +206,7 @@ export class HotelBookingsService {
           actionUrl: '/owner/hotel-booking',
           relatedPetId: existing.booking.petId,
           relatedBookingId: existing.booking.id,
+          branchId: existing.booking.branchId,
         });
       return created;
     });

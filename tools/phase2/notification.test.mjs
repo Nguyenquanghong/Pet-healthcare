@@ -81,7 +81,7 @@ test.after(async () => {
   assert.deepEqual(retained, [], 'Retain failed nonempty fixture queues');
 });
 test('real broker/inbox preserves all fields; rollback is atomic; replay after HTTP delete cannot resurrect', async () => {
-  const event = fixture({ type: 'medical_record_updated', status: 'read', actionUrl: '/owner/medical-records', relatedPetId: 'fixture-pet', relatedAppointmentId: 'fixture-appointment', relatedBookingId: null, sentByStaffId: 'fixture-doctor', createdAt: '2026-01-02T03:04:05.000Z', sentAt: '2026-01-02T03:04:06.000Z' });
+  const event = fixture({ type: 'medical_record_updated', status: 'read', actionUrl: '/owner/medical-records', relatedPetId: 'fixture-pet', relatedAppointmentId: 'fixture-appointment', relatedBookingId: null, sentByStaffId: 'fixture-doctor', branchId: 'cn2', createdAt: '2026-01-02T03:04:05.000Z', sentAt: '2026-01-02T03:04:06.000Z' });
   await assert.rejects(inbox.apply(JSON.stringify(event), () => { throw new Error('TEST_ROLLBACK'); }));
   assert.equal(await db.notification.count({ where: { id: event.payload.notificationId } }), 0);
   assert.equal(await db.inboxEvent.count({ where: { eventId: event.eventId } }), 0);
@@ -135,6 +135,52 @@ test('inbox tabs place a status update by the booking it names and cover billing
   }
   const hotel = await request('?category=hotel&q=Synthetic', { token });
   assert.equal(hotel.body.pagination.total, 2, 'a search inside a tab keeps both filters');
+});
+test('M2.3: the inbox stores the branch an event names (null otherwise) and rejects a malformed one', async () => {
+  // A fresh recipient keeps owner a's counts (asserted by the later visibility test) untouched.
+  const d = randomUUID(), bad = fixture({ recipientOwnerId: d, branchId: 'BAD!' });
+  await assert.rejects(inbox.apply(JSON.stringify(bad)));
+  assert.equal(await db.notification.count({ where: { id: bad.payload.notificationId } }), 0);
+  const withBranch = fixture({ recipientOwnerId: d, branchId: 'cn2' }), without = fixture({ recipientOwnerId: d });
+  assert.equal(await inbox.apply(JSON.stringify(withBranch)), true); assert.equal(await inbox.apply(JSON.stringify(without)), true);
+  assert.equal((await db.notification.findUniqueOrThrow({ where: { id: withBranch.payload.notificationId } })).branchId, 'cn2');
+  assert.equal((await db.notification.findUniqueOrThrow({ where: { id: without.payload.notificationId } })).branchId, null);
+});
+test('M2.3: the inbox list filters rows and counts by branch; main also matches rows without a branch; the badge stays chain-wide', async () => {
+  const mark = randomUUID(), rows = {};
+  // Staff inbox rows: two on cn2, one on cn3, one without a branch, one explicitly on main.
+  for (const [name, branchId, type] of [['cn2a', 'cn2', 'appointment_created'], ['cn2b', 'cn2', 'general'], ['cn3', 'cn3', 'general'], ['none', undefined, 'general'], ['main', 'main', 'appointment_created']]) {
+    const event = fixture({ recipientOwnerId: null, recipientRole: 'admin', title: `${mark}-${name}`, type, ...(branchId ? { branchId } : {}) });
+    await inbox.apply(JSON.stringify(event)); rows[name] = event.payload.notificationId;
+  }
+  const list = async (query, token = tokens.admin) => { const page = await request(`?q=${mark}${query}`, { token }); assert.equal(page.status, 200, query); return page.body; };
+  const ids = body => body.items.map(x => x.id).sort();
+  const everything = await list('');
+  assert.deepEqual(ids(everything), Object.values(rows).sort());
+  assert.deepEqual(everything.counts, { sent: 5, 'category:appointments': 2, 'category:promo': 3, 'category:all': 5 });
+  assert.deepEqual(new Map(everything.items.map(x => [x.id, x.branchId])), new Map([[rows.cn2a, 'cn2'], [rows.cn2b, 'cn2'], [rows.cn3, 'cn3'], [rows.none, null], [rows.main, 'main']]));
+  for (const unfiltered of ['&branchId=all', '&branchId=', '&branchId=%20']) assert.deepEqual(ids(await list(unfiltered)), ids(everything), unfiltered);
+  const cn2 = await list('&branchId=cn2');
+  assert.deepEqual(ids(cn2), [rows.cn2a, rows.cn2b].sort()); assert.equal(cn2.pagination.total, 2);
+  assert.deepEqual(cn2.counts, { sent: 2, 'category:appointments': 1, 'category:promo': 1, 'category:all': 2 });
+  const main = await list('&branchId=main');
+  assert.deepEqual(ids(main), [rows.none, rows.main].sort());
+  assert.deepEqual(main.counts, { sent: 2, 'category:appointments': 1, 'category:promo': 1, 'category:all': 2 });
+  const cn2Tab = await list('&branchId=cn2&category=appointments&status=sent');
+  assert.deepEqual(ids(cn2Tab), [rows.cn2a]); assert.equal(cn2Tab.counts['category:all'], 2, 'tab counts follow the branch but ignore the selected tab');
+  assert.deepEqual((await list('&branchId=cn3&page=2&pageSize=1')).pagination, { page: 2, pageSize: 1, total: 1, totalPages: 1 });
+  const none = await list('&branchId=cn9'); assert.equal(none.items.length, 0); assert.equal(none.pagination.total, 0); assert.equal(none.counts['category:all'], 0);
+  // A branch never widens the actor's scope: owners do not see the staff inbox; their own rows filter the same way.
+  assert.equal((await list('&branchId=cn2', tokens.a)).pagination.total, 0);
+  const c = randomUUID(), owner = sign(c, 'owner'), own = {};
+  for (const [name, extra] of [['cn2', { branchId: 'cn2' }], ['none', {}]]) { const event = fixture({ recipientOwnerId: c, title: `${mark}-owner-${name}`, ...extra }); await inbox.apply(JSON.stringify(event)); own[name] = event.payload.notificationId; }
+  assert.deepEqual(ids(await list('&branchId=cn2', owner)), [own.cn2]); assert.deepEqual(ids(await list('&branchId=main', owner)), [own.none]);
+  const before = (await request('/unread-count')).body.unread, ownerBefore = (await request('/unread-count', { token: owner })).body.unread;
+  assert.equal(ownerBefore, 2); assert.equal((await request('/unread-count?branchId=cn2')).body.unread, before); assert.equal((await request('/unread-count?branchId=cn2', { token: owner })).body.unread, ownerBefore);
+  for (const query of ['branchId=BAD!', 'branchId=Cn2', 'branchId=c', `branchId=${'x'.repeat(41)}`, 'branchId=cn2&branchId=cn3']) {
+    const rejected = await request(`?${query}`, { token: tokens.admin });
+    assert.equal(rejected.status, 422, query); assert.equal(rejected.body.error, 'Invalid branchId.', query);
+  }
 });
 test('read, read-all, delete and unread-count enforce owner/staff visibility', async () => {
   const other = (await request(`?q=${run}&status=sent`, { token: tokens.b })).body.items[0];

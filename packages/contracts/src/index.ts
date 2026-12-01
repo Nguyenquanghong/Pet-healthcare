@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { BRANCH_ID_PATTERN } from './branches.js';
 export * from './permissions.js';
 export * from './notificationCategories.js';
 export * from './bookingLifecycle.js';
@@ -93,6 +94,9 @@ export interface NotificationPayload {
   relatedAppointmentId?: string | null;
   relatedBookingId?: string | null;
   sentByStaffId?: string | null;
+  // M2.3: optional; absent = main or chain-wide. Producers send it only for a branch other than main,
+  // so an older consumer never sees the key for main traffic.
+  branchId?: string;
   createdAt?: string;
   sentAt?: string;
 }
@@ -188,6 +192,7 @@ function invalidNotification(p: Parsed): boolean {
     !['actionUrl', 'relatedPetId', 'relatedAppointmentId', 'relatedBookingId', 'sentByStaffId'].every(
       k => p[k] == null || text(p[k], k === 'actionUrl' ? 2000 : 200),
     ) ||
+    (p.branchId !== undefined && !(typeof p.branchId === 'string' && BRANCH_ID_PATTERN.test(p.branchId))) ||
     !['createdAt', 'sentAt'].every(
       k =>
         p[k] === undefined ||
@@ -207,6 +212,7 @@ function invalidNotification(p: Parsed): boolean {
         'relatedAppointmentId',
         'relatedBookingId',
         'sentByStaffId',
+        'branchId',
         'createdAt',
         'sentAt',
       ].includes(k),

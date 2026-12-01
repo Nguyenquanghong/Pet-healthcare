@@ -81,6 +81,8 @@ export type InvoiceNotice = {
   title: string;
   message: string;
   actionUrl: string;
+  // M2.3: the branch of the invoice's source; the outbox sends it only when it is not main.
+  branchId?: string;
 };
 export interface InvoiceIssuance {
   source(type: InvoiceType, id: string): Promise<InvoiceSource | null>;

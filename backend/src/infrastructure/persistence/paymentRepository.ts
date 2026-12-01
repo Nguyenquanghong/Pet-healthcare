@@ -82,6 +82,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
             title: 'Cần đối soát VNPay',
             message: `Giao dịch ${attempt.id} thành công nhưng hóa đơn ${invoice.invoiceCode} đã có trạng thái khác.`,
             actionUrl: '/admin/billing',
+            branchId: invoice.branchId,
           });
         } else {
           await tx.invoice.update({
@@ -95,6 +96,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
             title: 'Thanh toán VNPay thành công',
             message: `Đã nhận thanh toán cho hóa đơn ${invoice.invoiceCode}.`,
             actionUrl: '/owner/billing',
+            branchId: invoice.branchId,
           });
         }
         return { RspCode: '00', Message: 'Confirm Success' };

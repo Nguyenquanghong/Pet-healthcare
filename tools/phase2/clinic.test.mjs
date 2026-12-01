@@ -18,6 +18,7 @@ import {OutboxRelay as CoreRelay} from '../../backend/dist/src/workers/relay.js'
 import {RuntimeOutboxStore} from '../../backend/dist/src/infrastructure/persistence/runtimeOutboxStore.js';
 import {OutboxRelay as ClinicRelay} from '../../services/clinic/dist/infrastructure/messaging/relay.js';
 import {topology,declareTopology,publishConfirmed} from '@nipopeto/messaging';
+import {parseEnvelope} from '@nipopeto/contracts';
 import {isTransientFailure} from '@nipopeto/runtime';
 import amqp from 'amqplib';
 import {readFileSync} from 'node:fs';
@@ -427,10 +428,12 @@ test('classifier on real Prisma errors: a raw-query deadlock, serialization fail
 
 // M1 multi-branch invariants (phase2-plan/multi-clinic-expansion-spec.md §4 M1.5), on the real Core + two Clinic processes.
 // Own pets and an own day, so the slots the other tests booked never interfere.
-test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the request identity, immutable branch_id, inactive branch without a breaker trip, activity per branch',async()=>{
+test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the request identity, immutable branch_id, inactive branch without a breaker trip, activity per branch',async t=>{
   const cn='mb-'+run.slice(0,8),off='mb-off-'+run.slice(0,8),ghost='mb-none-'+run.slice(0,8),branchName='Chi nhánh '+run;
   const day=new Date(Date.now()+7*3600000+3*86400000).toISOString().slice(0,10);
   const petA=await core.pet.create({data:{ownerId:owner,name:'M1 A '+run,species:'dog',allergies:[]}}),petB=await core.pet.create({data:{ownerId:other,name:'M1 B '+run,species:'cat',allergies:[]}});
+  // Free the vip nights again: a later suite on the same database (AQ-10) lowers main vip capacity to 1.
+  t.after(()=>core.hotelBooking.deleteMany({where:{petId:{in:[petA.id,petB.id]}}}));
   const visit=(petId,time,extras={})=>({petId,type:'vaccination',date:day,time,serviceName:'M1 '+run,...extras});
   const book=(petId,time,extras={},{key=randomUUID(),token=tokens.admin,base}={})=>request('/api/appointments',{method:'POST',token,key,body:visit(petId,time,extras),...(base?{base}:{})});
   status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:cn,code:cn.toUpperCase(),name:branchName}}),201);
@@ -443,6 +446,11 @@ test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the reques
   await clinic.$executeRaw`UPDATE appointment_slot_usage SET capacity=booked WHERE branch_id='main' AND resource_group='exam' AND slot_start=${slot}`;
   assert.equal(status(await book(petB.id,'11:00'),409).code,'APPOINTMENT_SLOT_FULL');
   const there=status(await book(petB.id,'11:00',{branchId:cn}),201).appointment;assert.equal(there.branchId,cn);assert.equal(there.clinicName,branchName);
+  // M2.3: the admin notice of a branch booking carries its branch; main's carries none (byte-identical to before).
+  const noticesOf=(db,path,id,extra=[])=>db.outboxEvent.findMany({where:{AND:[{envelope:{path:['eventType'],equals:'notification.requested.v1'}},{envelope:{path:['payload',path],equals:id}},...extra]}});
+  const [cnNotice,...cnMore]=await noticesOf(clinic,'relatedAppointmentId',there.id);assert.equal(cnMore.length,0);
+  assert.deepEqual([parseEnvelope(JSON.stringify(cnNotice.envelope)).payload.recipientRole,cnNotice.envelope.payload.branchId],['admin',cn]);
+  const [mainNotice]=await noticesOf(clinic,'relatedAppointmentId',mine.id);assert.equal(parseEnvelope(JSON.stringify(mainNotice.envelope)).payload.recipientRole,'admin');assert.equal(Object.hasOwn(mainNotice.envelope.payload,'branchId'),false);
   const free=async branch=>status(await request(`/api/appointments/availability?type=vaccination&date=${day}${branch?'&branchId='+branch:''}`),200).slots.find(s=>s.time==='11:00').remaining;
   assert.equal(await free(),0);assert.ok(await free(cn)>0,'a full main never blocks another branch');
   // 2. Pets stay chain-wide: the same pet at the same time in another branch is refused.
@@ -475,8 +483,10 @@ test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the reques
   status(await request(`/api/hotel-capacity?branchId=${ghost}`,{token:tokens.admin}),404);
   const stay=(petId,branchId,{requestKey=randomUUID().replaceAll('-',''),from=at(40),to=at(42)}={})=>request('/api/hotel-bookings',{method:'POST',token:tokens.admin,key:requestKey,body:{petId,checkIn:from,checkOut:to,roomType:'vip',...(branchId?{branchId}:{})}});
   const held=status(await stay(petA.id,cn),201).booking;assert.equal(held.branchId,cn);
+  const [heldNotice]=await noticesOf(core,'relatedBookingId',held.id);assert.deepEqual([heldNotice.envelope.payload.type,heldNotice.envelope.payload.recipientRole,heldNotice.envelope.payload.branchId],['hotel_booking_created','admin',cn]);parseEnvelope(JSON.stringify(heldNotice.envelope));
   status(await stay(petB.id,cn),409);
-  assert.equal(status(await stay(petB.id),201).booking.branchId,'main','the other branch still has rooms');
+  const mainStay=status(await stay(petB.id),201).booking;assert.equal(mainStay.branchId,'main','the other branch still has rooms');
+  const [mainStayNotice]=await noticesOf(core,'relatedBookingId',mainStay.id);assert.equal(mainStayNotice.envelope.payload.type,'hotel_booking_created');assert.equal(Object.hasOwn(mainStayNotice.envelope.payload,'branchId'),false);
   status(await stay(petA.id),409);status(await stay(petA.id,off),409);status(await stay(petA.id,ghost),404);
   const hotelKey=randomUUID().replaceAll('-','');
   status(await stay(petA.id,undefined,{requestKey:hotelKey,from:at(60),to:at(61)}),201);
@@ -485,6 +495,7 @@ test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the reques
   // 8. The invoice of a stay keeps the stay's branch and cannot move.
   await core.hotelBooking.update({where:{id:held.id},data:{status:'in_stay'}});
   const invoice=status(await request('/api/invoices',{method:'POST',token:tokens.admin,body:{type:'hotel_booking',relatedId:held.id}}),201).invoice;assert.equal(invoice.branchId,cn);
+  const [invoiceNotice]=await noticesOf(core,'type','invoice_requested',[{envelope:{path:['payload','message'],string_contains:invoice.invoiceCode}}]);assert.equal(invoiceNotice.envelope.payload.branchId,cn,'the payment request follows the invoice branch');
   await assert.rejects(core.$executeRaw`UPDATE invoices SET branch_id='main' WHERE id=${invoice.id}`,/BRANCH_IMMUTABLE/);
   assert.ok(status(await request(`/api/invoices?branchId=${cn}`,{token:tokens.admin}),200).items.some(i=>i.id===invoice.id));
 });
@@ -518,7 +529,7 @@ test('M2.1 slot capacity per branch: own capacity counts at that branch only, ne
 });
 // M2.2: a staff member assigned to a branch reads and changes only that branch's appointments and stays; the
 // assignment takes effect on their next request and an empty one gives the whole chain back.
-test('M2.2 staff limited to a branch: lists, calendar, status changes and bookings stay in the branch (Core and Clinic)',async()=>{
+test('M2.2 staff limited to a branch: lists, calendar, status changes and bookings stay in the branch (Core and Clinic)',async t=>{
   const cn='m22-'+run.slice(0,8),day=new Date(Date.now()+7*3600000+5*86400000).toISOString().slice(0,10),month=day.slice(0,7);
   status(await request('/api/branches',{method:'POST',token:tokens.admin,body:{id:cn,code:cn.toUpperCase(),name:'M2.2 '+run}}),201);
   const scopedId=randomUUID();await core.user.create({data:{id:scopedId,role:'staff',fullName:'M2.2 staff '+run,passwordHash:'fixture',passwordSalt:'fixture',email:scopedId+'@example.invalid',phone:'m22-'+scopedId}});
@@ -529,6 +540,7 @@ test('M2.2 staff limited to a branch: lists, calendar, status changes and bookin
   assert.deepEqual(status(await request(`/api/branches/staff/${scopedId}`,{method:'PUT',token:tokens.admin,body:{branchIds:[cn]}}),200).staff.branchIds,[cn]);
   assert.ok(status(await request('/api/branches/staff',{token:tokens.admin}),200).items.some(s=>s.id===scopedId&&s.branchIds[0]===cn));
   const petA=await core.pet.create({data:{ownerId:owner,name:'M2.2 A '+run,species:'dog',allergies:[]}});
+  t.after(()=>core.hotelBooking.deleteMany({where:{petId:petA.id}}));
   const visit=(time,extras={})=>({petId:petA.id,type:'general_checkup',date:day,time,serviceName:'M2.2 '+run,...extras});
   const atMain=status(await request('/api/appointments',{method:'POST',token:tokens.admin,key:randomUUID(),body:visit('09:00')}),201).appointment;
   const atCn=status(await request('/api/appointments',{method:'POST',token:tokens.admin,key:randomUUID(),body:visit('10:00',{branchId:cn})}),201).appointment;

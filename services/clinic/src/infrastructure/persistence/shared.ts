@@ -52,6 +52,7 @@ export const writer = (db: Client) => ({
     actionUrl: string;
     relatedPetId: string;
     relatedAppointmentId: string | null;
+    branchId?: string;
   }) => {
     await writeNotification(db, {
       ...draft,

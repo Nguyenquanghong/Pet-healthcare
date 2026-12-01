@@ -53,7 +53,10 @@ class Records implements MedicalRecordRepository {
   async findAppointment(id: string) {
     await this.db.$queryRaw`SELECT id FROM appointments WHERE id=${id} FOR UPDATE`;
     await unlocked(this.db, id);
-    return this.db.appointment.findUnique({ where: { id }, select: { id: true, petId: true, ownerId: true } });
+    return this.db.appointment.findUnique({
+      where: { id },
+      select: { id: true, petId: true, ownerId: true, branchId: true },
+    });
   }
   async appointmentDoctor(id: string) {
     return (await this.db.appointment.findUnique({ where: { id }, select: { doctorId: true } }))?.doctorId ?? null;
