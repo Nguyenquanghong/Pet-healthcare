@@ -6,6 +6,10 @@ rescue report has its own finder phone. Same task weights, same think time (0.5-
 
 Load shape: LOAD_STAGES users (default 50,100,200,400,800), LOAD_STAGE_SECONDS each (default 180), spawned at
 LOAD_SPAWN_RATE users/s. Every request goes to LOAD_REQUESTS as one CSV row; analyze.py reads it.
+
+Branch scaling: LOAD_BRANCHES=N (default 1) spreads the same users over the branches main, cn2..cnN (run.sh creates
+them): user k books at branch k mod N, with branchId in the body. With 1 the body is exactly the one-branch body
+(no branchId), so the default run stays comparable with every earlier run.
 """
 import csv
 import itertools
@@ -32,6 +36,10 @@ ENV = None
 # With --processes N every worker counts from 0: owners and booking slots are interleaved by worker index so no two
 # workers drive the same owner or book the same slot.
 PROCS = int(os.environ.get('LOAD_GEN_PROCS', '1'))
+BRANCH_COUNT = int(os.environ.get('LOAD_BRANCHES', '1'))
+if not 1 <= BRANCH_COUNT <= 16:
+    raise SystemExit('LOAD_BRANCHES must be 1..16')
+BRANCHES = ['main'] + [f'cn{k}' for k in range(2, BRANCH_COUNT + 1)]
 
 
 def worker():
@@ -99,8 +107,10 @@ class Owner(FastHttpUser):
     connection_timeout = 10.0
 
     def on_start(self):
-        self.fixture = USERS[(next(INDEX) * PROCS + worker()) % len(USERS)]
+        k = next(INDEX) * PROCS + worker()
+        self.fixture = USERS[k % len(USERS)]
         self.auth = {'Authorization': 'Bearer ' + self.fixture['token']}
+        self.branch = {'branchId': BRANCHES[k % BRANCH_COUNT]} if BRANCH_COUNT > 1 else {}
 
     def call(self, method, path, name, expected=200, json_body=None, auth=True):
         headers = dict(self.auth) if auth else {}
@@ -132,7 +142,8 @@ class Owner(FastHttpUser):
     def book(self):
         day, slot = booking_slot()
         self.call('POST', '/api/appointments', 'POST appointment', 201,
-                  {'petId': self.fixture['petId'], 'type': 'general_checkup', 'serviceName': 'Khám định kỳ', 'date': day, 'time': slot})
+                  {'petId': self.fixture['petId'], 'type': 'general_checkup', 'serviceName': 'Khám định kỳ', 'date': day, 'time': slot,
+                   **self.branch})
 
     @task(1)
     def rescue(self):

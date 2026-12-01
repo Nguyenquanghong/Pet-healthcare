@@ -9,6 +9,8 @@
 #   sudo bash deploy/vm/load/run.sh --scenario multi         # two branches at once (multi-branch-rush.mjs, MB_* env)
 #   sudo bash deploy/vm/load/run.sh --scenario capacity-race # live capacity changes vs bookings/cancels/reschedules (CAP_* env)
 #                                                            # then database invariants checked with SQL (TET_* env)
+#   sudo LOAD_BRANCHES=4 bash deploy/vm/load/run.sh --stages 800  # the same users spread over main, cn2..cn4
+#   sudo VAX_BRANCHES=4 bash deploy/vm/load/run.sh --scenario vaccine   # the same rush spread over 4 branches
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
@@ -36,6 +38,11 @@ done
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
 [[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi|capacity-race)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi|capacity-race" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
+# Branch scaling: the same load over main, cn2..cnN (steps: LOAD_BRANCHES, vaccine: VAX_BRANCHES); default 1 branch.
+LOAD_BRANCHES=${LOAD_BRANCHES:-1} VAX_BRANCHES=${VAX_BRANCHES:-1}
+for n in "$LOAD_BRANCHES" "$VAX_BRANCHES"; do
+  [[ "$n" =~ ^([1-9]|1[0-6])$ ]] || { echo "LOAD_BRANCHES and VAX_BRANCHES must be 1..16" >&2; exit 2; }
+done
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
   EXTRA_COMPOSE=deploy/vm/load/docker-compose.load.yml GRAFANA_PORT=3001   # the demo's Grafana keeps 3000
@@ -110,6 +117,21 @@ scenario_env() { local v; for v in "$@"; do [ -n "${!v:-}" ] && printf '%s\n' -e
 # hold by a CHECK or a unique key whatever the application does; the others are what can catch an application bug.
 verdict() { [ "$2" = "$3" ] && echo "PASS $1 ($2)" || echo "FAIL $1 (got $2, want $3)"; }
 end_scenario() { if grep -q '^FAIL' "$1"; then echo "scenario FAILED"; exit 1; fi; echo "scenario PASS"; exit 0; }
+# Branch scaling (LOAD_BRANCHES for steps, VAX_BRANCHES for vaccine): the same load spread over main, cn2..cnN. The
+# branches are made through the API by the load admin, created straight in Core's database as for --scenario multi.
+branch_list() { local k list=main; for k in $(seq 2 "$1"); do list="$list cn$k"; done; echo "$list"; }
+ensure_branches() {
+  [ "$1" -gt 1 ] || return 0
+  MB_PASSWORD=$(openssl rand -hex 16); export MB_PASSWORD
+  docker run --rm --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" -e MB_PASSWORD \
+    node:24-bookworm-slim node /load/multi-branch-rush.mjs --admin-sql \
+    | compose exec -T postgres psql -U nipopeto -d nipopeto -v ON_ERROR_STOP=1 -q >/dev/null \
+    || fail "could not create the load admin"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" -e MB_PASSWORD \
+    node:24-bookworm-slim node /load/branches.mjs "$BASE" "$1" /out/branches.json \
+    || fail "could not create the branches main..cn$1"
+}
 
 if [ "$SCENARIO" = tet ]; then
   TET_NIGHTS=${TET_NIGHTS:-2027-02-04,2027-02-05,2027-02-06}
@@ -156,10 +178,11 @@ fi
 
 if [ "$SCENARIO" = vaccine ]; then
   VAX_DAY=${VAX_DAY:-$(TZ=Asia/Ho_Chi_Minh date -d '+21 days' +%F)}   # a day ahead, so the date stays bookable
-  echo "== free rabies vaccination day $VAX_DAY (Clinic slots)"
+  echo "== free rabies vaccination day $VAX_DAY (Clinic slots, $VAX_BRANCHES branch(es))"
+  ensure_branches "$VAX_BRANCHES"
   docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
-    -e VAX_DAY="$VAX_DAY" $(scenario_env VAX_USERS VAX_BURST_SECONDS VAX_DOUBLE VAX_RETRY VAX_RELEASE VAX_REFILL) \
+    -e VAX_DAY="$VAX_DAY" -e VAX_BRANCHES="$VAX_BRANCHES" $(scenario_env VAX_USERS VAX_BURST_SECONDS VAX_DOUBLE VAX_RETRY VAX_RELEASE VAX_REFILL) \
     node:24-bookworm-slim node /load/vaccine-rush.mjs "$BASE" /out > "$OUT/vaccine.log" 2>&1 \
     || { tail -n 20 "$OUT/vaccine.log"; fail "vaccine-rush.mjs failed; see $OUT/vaccine.log"; }
   head -n 1 "$OUT/vaccine.log"
@@ -167,24 +190,37 @@ if [ "$SCENARIO" = vaccine ]; then
   q() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
   ON_DAY="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$VAX_DAY'"
   ACTIVE="status NOT IN ('cancelled', 'no_show')"
-  q "SELECT to_char(slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'), booked, capacity FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY ORDER BY slot_start" > "$OUT/vaccine-slots.txt"
+  q "SELECT branch_id, to_char(slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'), booked, capacity FROM appointment_slot_usage WHERE $ON_DAY ORDER BY branch_id, slot_start" > "$OUT/vaccine-slots.txt"
   OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
-  ROWS=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY")
-  NOT_FULL=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY AND booked < capacity")
-  DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE u.branch_id = 'main' AND $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.branch_id = u.branch_id AND a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
+  # Drift and totals over every branch that day (with one branch only main has rows, as before).
+  DRIFT=$(q "SELECT count(*) FROM appointment_slot_usage u WHERE $ON_DAY AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.branch_id = u.branch_id AND a.$ACTIVE AND a.appointment_date = DATE '$VAX_DAY' AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")
   DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM appointments WHERE $ACTIVE AND appointment_date = DATE '$VAX_DAY' GROUP BY pet_id HAVING count(*) > 1) x")
-  TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE branch_id = 'main' AND $ON_DAY")
+  TOTAL=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE $ON_DAY")
+  BY_BRANCH=
   {
     verdict "no slot above capacity (the database enforces it)" "$OVER" 0
     verdict "trigger count equals active appointments (the database enforces it)" "$DRIFT" 0
     verdict "no pet booked twice that day (the database enforces it for the same slot only)" "$DUP" 0
-    verdict "every slot of the day filled (19 slots x 2 = 38)" "$NOT_FULL/$ROWS/$TOTAL" "0/19/38"
+    for B in $(branch_list "$VAX_BRANCHES"); do
+      PFX=; [ "$VAX_BRANCHES" -gt 1 ] && PFX="[$B] "
+      ROWS=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = '$B' AND $ON_DAY")
+      NOT_FULL=$(q "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = '$B' AND $ON_DAY AND booked < capacity")
+      BOOKED_B=$(q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE branch_id = '$B' AND $ON_DAY")
+      verdict "${PFX}every slot of the day filled (19 slots x 2 = 38)" "$NOT_FULL/$ROWS/$BOOKED_B" "0/19/38"
+      BY_BRANCH="$BY_BRANCH$B=$BOOKED_B,"
+    done
     python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; db=int(sys.argv[2])
+dbb=dict(x.split("=") for x in sys.argv[3].strip(",").split(",")); dbb={k:int(n) for k,n in dbb.items()}
 v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
 v(s["server_errors"]==0, "no 5xx or transport error (%d)" % s["server_errors"])
 v(s["accepted_wave1_total"]==db, "API answers agree with the database (201 x %d, booked %d)" % (s["accepted_wave1_total"], db))
 v(s["double_click"]["consistent"], "a double-click that got two 201 got one appointment (%s)" % s["double_click"]["outcomes"])
-v(r["refilled"]==r["cancelled"], "released places rebooked exactly (%d of %d)" % (r["refilled"], r["cancelled"]))' "$OUT/vaccine-summary.json" "$TOTAL"
+v(r["refilled"]==r["cancelled"], "released places rebooked exactly (%d of %d)" % (r["refilled"], r["cancelled"]))
+if len(s["branches"])>1:
+  # Cancel/refill move places within a branch only, so wave 1 per branch already equals the final booked per branch.
+  v(s["accepted_wave1_by_branch"]==dbb, "API answers agree with the database per branch (%s, DB %s)" % (s["accepted_wave1_by_branch"], dbb))
+  v(s["accepted_wrong_branch"]==0, "every 201 is at the branch asked for (%d elsewhere)" % s["accepted_wrong_branch"])
+w=s["phases"]["wave1"]; print("INFO wave1 %d branch(es): %d requests, p50 %s ms, p95 %s ms, p99 %s ms, %s" % (len(s["branches"]), w["requests"], w["p50_ms"], w["p95_ms"], w["p99_ms"], w["status"]))' "$OUT/vaccine-summary.json" "$TOTAL" "$BY_BRANCH"
   } | tee "$OUT/vaccine-verdict.txt"
   end_scenario "$OUT/vaccine-verdict.txt"
 fi
@@ -358,6 +394,7 @@ v(k["branch_mismatch"]==0 and k["missing_id"]==0, "every 201 echoed its branch a
   end_scenario "$OUT/capacity-verdict.txt"
 fi
 
+ensure_branches "$LOAD_BRANCHES"
 echo "== fixture: $USERS owners through the API"
 docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
@@ -369,7 +406,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 }
 
 cat > "$OUT/manifest.json" <<EOF
-{"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,
+{"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,"branches":$LOAD_BRANCHES,
  "size":"$SIZE","generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
@@ -396,6 +433,7 @@ docker run --rm --name pet-load-gen --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
   -e LOAD_FIXTURE=/out/fixture.json -e LOAD_REQUESTS=/out/requests.csv -e LOAD_START_FILE=/out/start.txt \
   -e LOAD_STAGES="$STAGES" -e LOAD_STAGE_SECONDS="$STAGE_SECONDS" -e LOAD_SPAWN_RATE="$SPAWN_RATE" -e LOAD_GEN_PROCS="$GEN_PROCS" \
+  -e LOAD_BRANCHES="$LOAD_BRANCHES" \
   pet-load-locust:2.44.4 locust -f /load/locustfile.py --headless --host "$BASE" --only-summary $([ "$GEN_PROCS" -gt 1 ] && echo --processes "$GEN_PROCS") > "$OUT/locust.log" 2>&1
 echo "locust exit $? (non-zero when any request failed)" >> "$OUT/locust.log"
 set -e
@@ -403,3 +441,9 @@ kill "$SAMPLER" 2>/dev/null || true; SAMPLER=
 
 echo "== report"
 python3 -I "$LOAD_DIR/analyze.py" "$OUT" | tee "$OUT/summary.txt"
+# Where the load's bookings (the 2099+ grid) landed, per branch, and whether any slot went above its capacity.
+compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -F ' ' -c \
+  "SELECT 'INFO branch ' || branch_id || ': ' || count(*) || ' appointments booked by the load' FROM appointments WHERE appointment_date >= DATE '2099-01-01' GROUP BY branch_id ORDER BY branch_id" \
+  | tee -a "$OUT/summary.txt" || true
+compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -c \
+  "SELECT 'INFO slots above capacity: ' || count(*) FROM appointment_slot_usage WHERE booked > capacity" | tee -a "$OUT/summary.txt" || true
