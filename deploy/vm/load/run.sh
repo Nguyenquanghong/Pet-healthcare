@@ -347,8 +347,13 @@ v(c["mutations"]["accepted_200"]>0 and c["mutations"]["rejected_zero_409"]>0 and
   "clinic capacity mutations exercised both 200 and below-booked 409 (200=%d, zero409=%d, violations=%d)" % (c["mutations"]["accepted_200"], c["mutations"]["rejected_zero_409"], c["mutations"]["accepted_zero_violation"]))
 v(h["bookings"]["accepted_201"]>0 and h["cancels"]["ok_200"]>0,
   "hotel wave actually raced bookings (%d) and cancels (%d)" % (h["bookings"]["accepted_201"], h["cancels"]["ok_200"]))
-v(c["bookings"]["accepted_201"]>0 and (c["cancels"]["ok_200"]+c["reschedules"]["ok_200"])>0,
-  "clinic wave actually raced bookings (%d), cancels (%d), reschedules (%d)" % (c["bookings"]["accepted_201"], c["cancels"]["ok_200"], c["reschedules"]["ok_200"]))' "$S"
+v(c["bookings"]["accepted_201"]>0 and c["cancels"]["ok_200"]>0 and c["reschedules"]["ok_200"]>0,
+  "clinic wave actually raced bookings (%d), cancels (%d), reschedules (%d)" % (c["bookings"]["accepted_201"], c["cancels"]["ok_200"], c["reschedules"]["ok_200"]))
+odd={k: o for k, o in (("hotel."+n, h[n]["other"]) for n in ("bookings","cancels","mutations")) if o}
+odd.update({k: o for k, o in (("clinic."+n, c[n]["other"]) for n in ("bookings","cancels","reschedules","mutations")) if o})
+v(not odd, "every call answered its success code, 409 or a counted error, no other status (%s)" % odd)
+k=s["counters"]
+v(k["branch_mismatch"]==0 and k["missing_id"]==0, "every 201 echoed its branch and an id (branch_mismatch %d, missing_id %d)" % (k["branch_mismatch"], k["missing_id"]))' "$S"
   } | tee "$OUT/capacity-verdict.txt"
   end_scenario "$OUT/capacity-verdict.txt"
 fi
