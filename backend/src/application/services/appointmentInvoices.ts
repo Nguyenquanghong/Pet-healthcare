@@ -3,7 +3,7 @@ import { DEFAULT_BRANCH_ID, type BillingSourceSnapshot, type Envelope } from '@n
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
-import { assertInBranchScope, branchScoped } from '../../domain/branchScope.js';
+import { assertInBranchScope, branchScope, branchScoped } from '../../domain/branchScope.js';
 import { charges, fees, type Fees } from '../../domain/billing/charges.js';
 import { isPending, terminalState } from '../../domain/billing/operation.js';
 import type { BillingOperationRecord, BillingOperationStore, BillingRemote } from '../ports/appointmentBilling.js';
@@ -148,12 +148,16 @@ export class AppointmentInvoices {
           return this.terminal(id, 'commit', s);
         }
       }
-      if (op.expectedRevision === null) {
+      // A scoped actor's source is read even when the request named a revision, so an appointment of another branch
+      // is refused before Clinic reserves it (a reservation would block that branch's own staff until released).
+      if (op.expectedRevision === null || branchScope(actor)) {
         const source = await this.remote.source(op.appointmentId, actor);
         inScope(source);
-        await this.store.setExpectedRevision(id, source.revision);
-        op = await this.read(id);
-        if (!isPending(op.state)) return op;
+        if (op.expectedRevision === null) {
+          await this.store.setExpectedRevision(id, source.revision);
+          op = await this.read(id);
+          if (!isPending(op.state)) return op;
+        }
       }
       const snapshot = await this.remote.prepare(op, actor);
       inScope(snapshot);
@@ -175,9 +179,12 @@ export class AppointmentInvoices {
       return this.read(id);
     }
   }
-  async result(op: BillingOperationRecord) {
+  // `actor` is the caller's current account (actor()): polling or replaying an operation after the caller's branches
+  // changed does not show an invoice of a branch they no longer work at (M2.2).
+  async result(op: BillingOperationRecord, actor?: Actor) {
     if (op.state === 'COMMITTED') {
       const invoice = await this.store.invoiceWithItems(op.invoiceId!);
+      if (actor) assertInBranchScope(actor, invoice.branchId ?? DEFAULT_BRANCH_ID, 'Operation not found.');
       return {
         operationId: op.id,
         status: 'succeeded' as const,

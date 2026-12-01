@@ -6,9 +6,10 @@ import type { PaymentRepository, PaymentResult } from '../../application/ports/p
 
 export class PrismaPaymentRepository implements PaymentRepository {
   constructor(private readonly db: PrismaClient) {}
-  async latest(invoiceId: string, ownerId?: string) {
+  async latest(invoiceId: string, ownerId?: string, branches?: string[] | null) {
     const invoice = await this.db.invoice.findUnique({ where: { id: invoiceId } });
-    if (!invoice || (ownerId && invoice.ownerId !== ownerId)) throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
+    if (!invoice || (ownerId && invoice.ownerId !== ownerId) || (branches && !branches.includes(invoice.branchId)))
+      throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
     const attempt = await this.db.paymentAttempt.findFirst({ where: { invoiceId }, orderBy: { createdAt: 'desc' } });
     if (!attempt) throw new BusinessError(409, 'Hóa đơn chưa có giao dịch VNPay.');
     return attempt;

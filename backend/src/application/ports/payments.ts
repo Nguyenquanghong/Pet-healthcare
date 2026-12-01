@@ -23,5 +23,6 @@ export interface PaymentGateway {
 export interface PaymentRepository {
   prepare(invoiceId: string, ownerId: string): Promise<PaymentAttemptValue>;
   confirm(result: PaymentResult): Promise<IpnReply>;
-  latest(invoiceId: string, ownerId?: string): Promise<PaymentAttemptValue>;
+  // M2.2: `branches` limits a scoped staff member to invoices of their branches (404 otherwise, before any attempt).
+  latest(invoiceId: string, ownerId?: string, branches?: string[] | null): Promise<PaymentAttemptValue>;
 }

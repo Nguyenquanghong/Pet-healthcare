@@ -30,12 +30,12 @@ export function mountAppointmentBilling(app: express.Express, billing: Appointme
     '/api/operations/:id',
     requireAuth,
     billingSafe(async (req, res) => {
-      await billing.actor(req.auth!);
+      const current = await billing.actor(req.auth!);
       const op = await billing.read(req.params.id as string);
       if (op.actorId !== req.auth!.sub || op.actorRole !== req.auth!.role)
         throw new BusinessError(404, 'Operation not found.');
       res.setHeader('Cache-Control', 'no-store');
-      res.json(wireResult(await billing.result(op)));
+      res.json(wireResult(await billing.result(op, current)));
     }),
   );
   for (const [path, self] of [
@@ -68,7 +68,7 @@ export function mountAppointmentBilling(app: express.Express, billing: Appointme
             } finally {
               if (timer) clearTimeout(timer);
             }
-            const result = wireResult(await billing.result(outcome));
+            const result = wireResult(await billing.result(outcome, req.auth!));
             if (process.env.PHASE2_RUNTIME_REQUIRED === '1')
               process.stdout.write(
                 JSON.stringify({

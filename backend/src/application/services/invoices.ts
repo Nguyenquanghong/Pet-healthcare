@@ -132,6 +132,8 @@ export class InvoicesService {
   async transferQr(actor: Actor, id: string) {
     const invoice = await this.invoices.find(id, actor.role === 'owner' ? actor.sub : undefined);
     if (!invoice) throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
+    // M2.2: another branch's invoice does not exist for a scoped staff member (before any 409 about its state).
+    assertInBranchScope(actor, invoice.branchId, 'Không tìm thấy hóa đơn.');
     if (
       invoice.paymentStatus !== 'unpaid' ||
       invoice.paymentChannel !== 'bank_transfer' ||
