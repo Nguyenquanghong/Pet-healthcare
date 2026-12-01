@@ -111,7 +111,12 @@ export class MedicalRecordsService {
     return this.deps.unitOfWork.run(async ({ records, notifications }) => {
       let branchId: string | undefined;
       if (data.appointmentId) {
+        // M2.2: the record stays chain-wide, but linking it completes the appointment, so an appointment of another
+        // branch does not exist for a scoped actor (the answer of scope.ts, the same whether it is missing or not).
+        const scope = await records.branchScope();
         const appointment = await records.findAppointment(data.appointmentId);
+        if (scope && (!appointment || !scope.includes(appointment.branchId)))
+          throw new BusinessError(404, 'Clinic resource not found.');
         if (!appointment) throw new BusinessError(404, 'Appointment not found.');
         if (appointment.petId !== pet.id || appointment.ownerId !== pet.ownerId) {
           throw new BusinessError(422, 'Appointment does not belong to this pet and owner.');

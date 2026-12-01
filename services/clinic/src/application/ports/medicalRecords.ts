@@ -92,6 +92,9 @@ export interface MedicalRecordRepository {
   findDoctor(id: string): Promise<{ id: string; fullName: string }>;
   // The acting user, for a record they sign as themself.
   signer(): { id: string; fullName: string };
+  // M2.2: the branches Core limits the actor to for this request, or null for the whole chain. A record itself is
+  // chain-wide; this only decides which appointments the actor may link to a record and complete with it.
+  branchScope(): Promise<string[] | null>;
   find(id: string): Promise<MedicalRecordValue | null>;
   // Writes record a revision in the same transaction as the change.
   create(data: MedicalWrite, actor: Actor): Promise<MedicalRecordValue>;

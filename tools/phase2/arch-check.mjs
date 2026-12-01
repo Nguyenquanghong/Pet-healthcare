@@ -24,6 +24,7 @@ const checks=[
   {name:'Core HTTP surface (production composition in 3 configurations, saga on a double)',protects:'AQ-05, K3',command:[process.execPath,'--test','tools/phase2/core-surface.test.mjs']},
   {name:'Clinic inbox refuses a billing event without appointmentId (no transaction, permanent failure)',protects:'P03, K4',command:[process.execPath,'--test','tools/phase2/clinic-inbox.test.mjs']},
   {name:'notification branchId only for a branch other than main (Clinic writer and services)',protects:'M2.3, ADR-03',command:[process.execPath,'--test','tools/phase2/notification-branch.test.mjs']},
+  {name:'medical record never completes an appointment outside the actor branches',protects:'M2.2, AQ-05',command:[process.execPath,'--test','tools/phase2/medical-branch-scope.test.mjs']},
   {name:'booking lifecycle matrix (every from x to, guards, roles)',protects:'P01, functional correctness',command:[process.execPath,'--test','tools/phase2/lifecycle-matrix.test.mjs']},
   {name:'frontend API types generated from OpenAPI (fresh, aliased)',protects:'AQ-07, NFR10',command:[process.execPath,'--test','tools/phase2/api-types.test.mjs']},
 ];

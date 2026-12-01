@@ -67,6 +67,9 @@ class Records implements MedicalRecordRepository {
   signer() {
     return this.directory.signer();
   }
+  branchScope() {
+    return this.directory.branchScope();
+  }
   find(id: string) {
     return this.db.medicalRecord.findUnique({ where: { id } });
   }

@@ -108,9 +108,14 @@ export class PrismaListsRepository implements ListsRepository {
         } else if (resource === 'hotelBookings') {
           ({ total, counts } = await this.hotelBookingPage(tx, query, data, filters));
         } else if (resource === 'dailyCareNotes') {
+          // M2.2: a note has the branch of its booking, so a scoped staff member or doctor reads only the notes of
+          // their branches; the bookingId of another branch lists nothing (like the hotel booking list's `id`).
           const where: Prisma.DailyCareNoteWhereInput = {
             ...identity,
-            ...(scope.ownerId ? { booking: { ownerId: scope.ownerId }, visibleToOwner: true } : {}),
+            ...(scope.ownerId ? { visibleToOwner: true } : {}),
+            ...(scope.ownerId || filters.branch.branchId
+              ? { booking: { ...(scope.ownerId ? { ownerId: scope.ownerId } : {}), ...filters.branch } }
+              : {}),
             ...(query.bookingId ? { bookingId: query.bookingId } : {}),
           };
           [total, data.dailyCareNotes] = await Promise.all([

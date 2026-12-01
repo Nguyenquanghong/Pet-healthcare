@@ -86,6 +86,7 @@ test('a medical record linked to a cn2 appointment carries that branch; one with
     appointmentDoctor: async () => 'doctor-1',
     findDoctor: async () => ({ id: 'doctor-1', fullName: 'Doctor' }),
     signer: () => ({ id: 'doctor-1', fullName: 'Doctor' }),
+    branchScope: async () => null,
     create: async data => ({ id: 'rec-1', title: data.title, appointmentId: data.appointmentId }),
     completeAppointment: async () => {},
   };
