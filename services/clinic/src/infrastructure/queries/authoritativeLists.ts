@@ -238,10 +238,13 @@ async function readMedicalRecords(tx: Prisma.TransactionClient, plan: ListPlan, 
     ...bounds,
     orderBy: [{ visitDate: 'desc' }, { id: 'desc' }],
   });
+  // The record follows the pet chain-wide, but its linked appointment (notes, internal note, doctor) stays within the
+  // actor's branches, as the appointment list and the appointment routes answer.
   const appointments = await tx.appointment.findMany({
     where: {
       id: { in: records.flatMap(r => (r.appointmentId ? [r.appointmentId] : [])) },
       ...(ownerId ? { ownerId } : {}),
+      ...branchWhere(undefined, plan.branches),
     },
   });
   return { total, records, appointments };
@@ -364,8 +367,10 @@ export async function list(
 ): Promise<ClinicListResult> {
   const plan = listPlan(resource, actor, raw);
   // M2.2: a staff member or doctor may be limited to branches; Core says so before the query (deferred reads then
-  // ask Core first, and the page's other pets come from one lookup). Medical records follow the pet chain-wide.
-  if (resource === 'appointments' && branchAssignable(actor.role)) plan.branches = await directory.branchScope();
+  // ask Core first, and the page's other pets come from one lookup). Medical records follow the pet chain-wide; only
+  // the appointments linked to them are limited to the actor's branches.
+  if ((resource === 'appointments' || resource === 'medicalRecords') && branchAssignable(actor.role))
+    plan.branches = await directory.branchScope();
   // Search projections are predicates, never an authorization source. Scope is
   // applied to local rows before counts/pagination; page relations use Core.
   const result =
