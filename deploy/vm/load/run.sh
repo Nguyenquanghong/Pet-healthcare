@@ -3,8 +3,9 @@
 # only), never against the demo. Run from the repository root on the VM:
 #   sudo bash deploy/vm/load/run.sh                          # 50,100,200,400,800 users, 180 s each
 #   sudo bash deploy/vm/load/run.sh --stages 5,10 --stage-seconds 40     # quick dry run of the pipeline
-#   sudo bash deploy/vm/load/run.sh --scenario tet           # Tết hotel rush: contention for rooms (tet-rush.mjs)
+#   sudo bash deploy/vm/load/run.sh --scenario tet           # Tết hotel rush (incl. multi-night overlaps): tet-rush.mjs
 #   sudo bash deploy/vm/load/run.sh --scenario vaccine       # free rabies vaccination day: Clinic slots (vaccine-rush.mjs)
+#   sudo bash deploy/vm/load/run.sh --scenario failover      # peak (2 Core): stop 1 Core replica mid-load, measure recovery
 #                                                            # then database invariants checked with SQL (TET_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
@@ -31,7 +32,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
-[[ "$SCENARIO" =~ ^(steps|tet|vaccine)$ ]] || { echo "--scenario steps|tet|vaccine" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover)$ ]] || { echo "--scenario steps|tet|vaccine|failover" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
@@ -70,7 +71,7 @@ SAMPLER=
 finish() {
   status=$?
   [ -n "$SAMPLER" ] && kill "$SAMPLER" 2>/dev/null || true
-  docker rm -f pet-load-gen >/dev/null 2>&1 || true
+  docker rm -f pet-load-gen pet-load-failover >/dev/null 2>&1 || true
   echo "== stopping pet-load (volumes kept)"
   compose stop >/dev/null 2>&1 || true
   if [ "$DEMO_RUNNING" -gt 0 ]; then
@@ -113,7 +114,7 @@ if [ "$SCENARIO" = tet ]; then
   echo "== Tết hotel rush (nights $TET_NIGHTS)"
   docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
-    -e TET_NIGHTS="$TET_NIGHTS" $(scenario_env TET_USERS TET_BURST_SECONDS TET_DOUBLE TET_RETRY TET_RELEASE TET_REFILL) \
+    -e TET_NIGHTS="$TET_NIGHTS" $(scenario_env TET_USERS TET_BURST_SECONDS TET_DOUBLE TET_RETRY TET_RELEASE TET_REFILL TET_MULTI_NIGHT_PCT) \
     node:24-bookworm-slim node /load/tet-rush.mjs "$BASE" /out > "$OUT/tet.log" 2>&1 \
     || { tail -n 20 "$OUT/tet.log"; fail "tet-rush.mjs failed; see $OUT/tet.log"; }
   head -n 1 "$OUT/tet.log"
@@ -126,8 +127,9 @@ if [ "$SCENARIO" = tet ]; then
   ROWS=$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
   NOT_FULL=$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL) AND booked < capacity")
   DRIFT=$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.branch_id = 'main' AND n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.branch_id = n.branch_id AND b.room_type = n.room_type AND b.status IN $ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")
-  DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM hotel_bookings WHERE status IN $ACTIVE AND check_in = ANY($NIGHTS_SQL) GROUP BY pet_id HAVING count(*) > 1) x")
+  DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM hotel_bookings WHERE status IN $ACTIVE GROUP BY pet_id HAVING count(*) > 1) x")
   BOOKED=$(q "SELECT coalesce(sum(booked), 0) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
+  BOOKINGS_DB=$(q "SELECT count(*) FROM hotel_bookings WHERE branch_id = 'main' AND status IN $ACTIVE")
   CAPACITY=$(q "SELECT coalesce(sum(capacity), 0) FROM hotel_room_nights WHERE branch_id = 'main' AND night = ANY($NIGHTS_SQL)")
   {
     verdict "no room-night above capacity (the database enforces it)" "$OVER" 0
@@ -135,12 +137,16 @@ if [ "$SCENARIO" = tet ]; then
     verdict "no pet with two Tết stays (the database enforces it)" "$DUP" 0
     verdict "room-night rows present (3 room types x nights)" "$ROWS" "$(( 3 * $(tr ',' '\n' <<<"$TET_NIGHTS" | wc -l) ))"
     verdict "every Tết room-night sold out (demand far above supply)" "$NOT_FULL/$BOOKED" "0/$CAPACITY"
-    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; db=int(sys.argv[2])
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); r=s["release"]; m=s["multi_night"]; db_nights=int(sys.argv[2]); db_bookings=int(sys.argv[3])
 v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
 v(s["server_errors"]==0, "no 5xx or transport error (%d)" % s["server_errors"])
-v(s["accepted_wave1_total"]==db, "API answers agree with the database (201 x %d, booked %d)" % (s["accepted_wave1_total"], db))
+v(s["accepted_wave1_room_nights"]==db_nights and s["accepted_wave1_bookings"]==db_bookings,
+  "API answers agree with the database (%d bookings / %d room-nights, DB %d / %d)" % (s["accepted_wave1_bookings"], s["accepted_wave1_room_nights"], db_bookings, db_nights))
 v(s["double_click"]["consistent"], "a double-click that got two 201 got one booking (%s)" % s["double_click"]["outcomes"])
-v(r["refilled"]==r["cancelled"], "released rooms resold exactly (%d of %d)" % (r["refilled"], r["cancelled"]))' "$OUT/tet-summary.json" "$BOOKED"
+v(r["cancelled"]>0 and r["refilled"]==r["cancelled"], "released rooms resold exactly (%d of %d)" % (r["refilled"], r["cancelled"]))
+if m["requested"]>0:
+  v(m["accepted"]>0, "overlapping multi-night Tết stays accepted (%d of %d requested)" % (m["accepted"], m["requested"]))
+  v(m["overlap_retry_violations"]==0, "overlapping pet retry refused (%d violations)" % m["overlap_retry_violations"])' "$OUT/tet-summary.json" "$BOOKED" "$BOOKINGS_DB"
   } | tee "$OUT/tet-verdict.txt"
   cat "$OUT/tet-nights.txt"
   end_scenario "$OUT/tet-verdict.txt"
@@ -179,6 +185,44 @@ v(s["double_click"]["consistent"], "a double-click that got two 201 got one appo
 v(r["refilled"]==r["cancelled"], "released places rebooked exactly (%d of %d)" % (r["refilled"], r["cancelled"]))' "$OUT/vaccine-summary.json" "$TOTAL"
   } | tee "$OUT/vaccine-verdict.txt"
   end_scenario "$OUT/vaccine-verdict.txt"
+fi
+
+if [ "$SCENARIO" = failover ]; then
+  [ "$SIZE" = peak ] || fail "--scenario failover requires --size peak (2 Core replicas)"
+  mapfile -t CORE_IDS < <(compose ps -q api)
+  [ "${#CORE_IDS[@]}" -ge 2 ] || fail "--scenario failover expected >= 2 Core containers, found ${#CORE_IDS[@]}"
+  VICTIM=${CORE_IDS[0]}
+  FAILOVER_KILL_AT=${FAILOVER_KILL_AT:-6}
+  echo "== Core replica failover (stopping 1 of ${#CORE_IDS[@]} Core replicas mid-load)"
+  docker rm -f pet-load-failover >/dev/null 2>&1 || true
+  docker run --rm --name pet-load-failover --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    $(scenario_env FAILOVER_SECONDS FAILOVER_CONCURRENCY FAILOVER_PETS) \
+    node:24-bookworm-slim node /load/failover-rush.mjs "$BASE" /out > "$OUT/failover.log" 2>&1 &
+  PROBE_PID=$!
+  WAITED=0
+  until [ -f "$OUT/failover.ready" ]; do
+    kill -0 "$PROBE_PID" 2>/dev/null || { tail -n 20 "$OUT/failover.log"; fail "failover-rush.mjs exited before ready"; }
+    sleep 0.5; WAITED=$((WAITED + 1))
+    [ "$WAITED" -lt 60 ] || fail "failover-rush.mjs did not become ready in 30 s"
+  done
+  sleep "$FAILOVER_KILL_AT"
+  python3 -I -c 'import time; print(int(time.time() * 1000))' > "$OUT/failover.killed"
+  docker stop -t 0 "$VICTIM" >/dev/null
+  wait "$PROBE_PID" || { tail -n 20 "$OUT/failover.log"; fail "failover-rush.mjs failed; see $OUT/failover.log"; }
+  SURVIVING=$(compose ps --status running -q api | wc -l)
+  DB_BOOKINGS=$(compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "SELECT count(*) FROM hotel_bookings")
+  {
+    verdict "surviving Core replica still running (1 of ${#CORE_IDS[@]})" "$SURVIVING" "$(( ${#CORE_IDS[@]} - 1 ))"
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); db=int(sys.argv[2]); w=s["writes"]
+v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
+v(s["before_kill"]["requests"]>0 and s["before_kill"]["errors"]==0, "before-kill baseline had 0 errors (%d reqs)" % s["before_kill"]["requests"])
+v(s["after_kill"]["recovery_seconds"]<=15.0, "failover recovered within 15 s (measured %.1f s, %d errors: %s)" % (s["after_kill"]["recovery_seconds"], s["after_kill"]["errors"], s["after_kill"]["status_counts"]))
+v(s["tail_10s"]["requests"]>0 and s["tail_10s"]["errors"]==0, "final 10 s on surviving Core replica had 0 errors (%d reqs)" % s["tail_10s"]["requests"])
+v(w["succeeded"]>0 and w["client_duplicate_ids"]==0 and w["unique_booking_ids"]==db,
+  "idempotent writes under failover created 0 duplicates (client=%d unique, DB=%d, retried=%d)" % (w["unique_booking_ids"], db, w["retried_after_5xx"]))' "$OUT/failover-summary.json" "$DB_BOOKINGS"
+  } | tee "$OUT/failover-verdict.txt"
+  end_scenario "$OUT/failover-verdict.txt"
 fi
 
 echo "== fixture: $USERS owners through the API"
