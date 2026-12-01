@@ -13,6 +13,19 @@ export function useBranches({ enabled = true }: { enabled?: boolean } = {}) {
   return { branches, loading: query.loading, error: query.error };
 }
 
+// M2.2: a staff member or doctor limited to some branches (session `branchIds`) is offered only those; the server
+// answers 404 for any other. Until the list loads (or when it fails) the scoped ids themselves stand in as options.
+export function scopedBranches(branches: BranchOption[], branchIds?: string[]): BranchOption[] {
+  if (!branchIds?.length) return branches;
+  const allowed = branches.filter(branch => branchIds.includes(branch.id));
+  return allowed.length ? allowed : branchIds.map(id => ({ id, name: id }));
+}
+
+// The branch a form starts on: the first allowed one for a scoped user, else the main branch.
+export function defaultBranchId(branchIds?: string[]): string {
+  return branchIds?.[0] ?? MAIN_BRANCH_ID;
+}
+
 // The name to show on an item; nothing for the main branch or an item without one.
 export function branchName(branches: BranchOption[], branchId: string | undefined): string | null {
   if (!branchId || branchId === MAIN_BRANCH_ID) return null;

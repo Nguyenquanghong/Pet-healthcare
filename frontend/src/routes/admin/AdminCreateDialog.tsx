@@ -9,8 +9,8 @@ import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { SlotPicker } from "../../components/ui/SlotPicker";
 import { BranchSelect } from "../../components/ui/BranchSelect";
-import { useBranches } from "../../services/useBranches";
-import { MAIN_BRANCH_ID } from "../../types/branch";
+import { defaultBranchId, scopedBranches, useBranches } from "../../services/useBranches";
+import { useSession } from "../../store/SessionContext";
 import { appointmentServiceOptions, spaServiceOptions, hotelServiceOptions } from "../../data/services";
 import { apiClient } from "../../services/apiClient";
 import { useAppStore } from "../../store/AppStoreProvider";
@@ -76,8 +76,11 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
   const [serviceKeys, setServiceKeys] = useState<HotelServiceKey[]>([]);
   const [ownerNote, setOwnerNote] = useState("");
   // M2: the booking is made at one branch (default main, as the owner forms). The list is read only for a booking.
-  const { branches } = useBranches({ enabled: kind !== "pet" });
-  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
+  // Staff limited to some branches (session branchIds) are offered, and start on, only those: any other answers 404.
+  const scope = useSession().user?.branchIds;
+  const { branches: allBranches } = useBranches({ enabled: kind !== "pet" });
+  const branches = scopedBranches(allBranches, scope);
+  const [branchId, setBranchId] = useState(() => defaultBranchId(scope));
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

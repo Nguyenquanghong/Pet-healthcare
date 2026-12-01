@@ -3,6 +3,7 @@ import { apiClient } from "../../services/apiClient";
 import { useSession } from "../../store/SessionContext";
 import type { ApiSchemas } from "../../types/generated/api";
 import { MAIN_BRANCH_ID, type BranchOption } from "../../types/branch";
+import { defaultBranchId, scopedBranches } from "../../services/useBranches";
 import { BranchSelect } from "../../components/ui/BranchSelect";
 
 type SlotCapacity = ApiSchemas["SlotCapacity"];
@@ -11,16 +12,21 @@ const CAPACITY_PATH = "/appointments/capacity";
 
 // M2.1: places per 30-minute slot of each resource group at a branch (its own, else the chain
 // default). Loaded only when opened, never on the refresh tick. Admins change it; other staff see
-// it read-only (the server enforces the same rule).
+// it read-only (the server enforces the same rule). Staff limited to some branches (session branchIds)
+// start on, and choose among, only those; any other branch answers 404.
 export function SlotCapacityPanel({ branches }: { branches: BranchOption[] }) {
-  const canEdit = useSession().can("appointment.capacity.manage");
+  const session = useSession();
+  const canEdit = session.can("appointment.capacity.manage");
+  const scope = session.user?.branchIds;
+  const offered = scopedBranches(branches, scope);
   const [items, setItems] = useState<SlotCapacity[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
-  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
-  const latest = useRef(MAIN_BRANCH_ID);
+  const [branchId, setBranchId] = useState(() => defaultBranchId(scope));
+  const [opened, setOpened] = useState(false);
+  const latest = useRef(branchId);
 
   const load = async (branch = branchId) => {
     setError(""); latest.current = branch;
@@ -47,11 +53,11 @@ export function SlotCapacityPanel({ branches }: { branches: BranchOption[] }) {
   };
 
   return (
-    <details className="mb-6 rounded-xl border border-slate-200 bg-white p-4" onToggle={event => { if (event.currentTarget.open && !items) void load(); }}>
+    <details className="mb-6 rounded-xl border border-slate-200 bg-white p-4" onToggle={event => { if (event.currentTarget.open) { setOpened(true); if (!items) void load(); } }}>
       <summary className="cursor-pointer text-sm font-bold text-slate-900">Sức chứa khung giờ khám / Spa theo chi nhánh</summary>
       <p className="mt-2 text-xs text-slate-500">Số lịch tối đa mỗi khung 30 phút. Chi nhánh chưa đặt riêng dùng mức mặc định toàn chuỗi; không giảm được xuống dưới số lịch đã đặt của các khung giờ tới.</p>
-      {items && branches.length > 1 && (
-        <BranchSelect id="slot-capacity-branch" label="Chi nhánh áp dụng" className="mt-3 max-w-sm" branches={branches} value={branchId} disabled={saving !== null}
+      {opened && offered.length > 1 && (
+        <BranchSelect id="slot-capacity-branch" label="Chi nhánh áp dụng" className="mt-3 max-w-sm" branches={offered} value={branchId} disabled={saving !== null}
           onChange={next => { setBranchId(next); setItems(null); setNotice(""); void load(next); }} />
       )}
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}

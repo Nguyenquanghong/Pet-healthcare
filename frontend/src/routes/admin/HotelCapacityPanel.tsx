@@ -4,6 +4,7 @@ import { useSession } from "../../store/SessionContext";
 import type { ApiSchemas } from "../../types/generated/api";
 import { MAIN_BRANCH_ID, type BranchOption } from "../../types/branch";
 import { BranchSelect } from "../../components/ui/BranchSelect";
+import { defaultBranchId, scopedBranches } from "../../services/useBranches";
 
 type RoomCapacity = ApiSchemas["RoomCapacity"];
 const roomLabels: Record<RoomCapacity["roomType"], string> = { standard: "Standard", deluxe: "Deluxe", vip: "VIP" };
@@ -12,18 +13,22 @@ const roomLabels: Record<RoomCapacity["roomType"], string> = { standard: "Standa
 // when opened, so the bookings page makes no extra request. Admins change it;
 // other staff see it read-only (the server enforces the same rule). Rooms are per
 // branch; the main branch keeps the original requests (no branchId) and the branch
-// list comes from the page, which loads it only when the panel opens (onOpen).
+// list comes from the page, which loads it only when the panel opens (onOpen). Staff limited to some
+// branches (session branchIds) start on, and choose among, only those; any other branch answers 404.
 export function HotelCapacityPanel({ branches, onOpen }: { branches: BranchOption[]; onOpen?: () => void }) {
-  const canEdit = useSession().can("hotel.capacity.manage");
+  const session = useSession();
+  const canEdit = session.can("hotel.capacity.manage");
+  const scope = session.user?.branchIds;
+  const offered = scopedBranches(branches, scope);
   const [items, setItems] = useState<RoomCapacity[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
-  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
+  const [branchId, setBranchId] = useState(() => defaultBranchId(scope));
   const isMain = branchId === MAIN_BRANCH_ID;
   const [opened, setOpened] = useState(false);
-  const latest = useRef(MAIN_BRANCH_ID);
+  const latest = useRef(branchId);
 
   const load = async (branch = branchId) => {
     setError(""); latest.current = branch;
@@ -52,8 +57,8 @@ export function HotelCapacityPanel({ branches, onOpen }: { branches: BranchOptio
     <details className="mb-6 rounded-xl border border-slate-200 bg-white p-4" onToggle={event => { if (event.currentTarget.open) { setOpened(true); onOpen?.(); if (!items) void load(); } }}>
       <summary className="cursor-pointer text-sm font-bold text-slate-900">Sức chứa phòng theo loại (mỗi đêm)</summary>
       <p className="mt-2 text-xs text-slate-500">Booking chờ xác nhận, đã xác nhận và đang lưu trú đều giữ chỗ. Hệ thống từ chối booking vượt sức chứa; không giảm được xuống dưới số đã đặt của các đêm tới.</p>
-      {opened && branches.length > 1 && (
-        <BranchSelect id="capacity-branch" label="Chi nhánh áp dụng" className="mt-3 max-w-sm" branches={branches} value={branchId} disabled={saving !== null}
+      {opened && offered.length > 1 && (
+        <BranchSelect id="capacity-branch" label="Chi nhánh áp dụng" className="mt-3 max-w-sm" branches={offered} value={branchId} disabled={saving !== null}
           onChange={next => { setBranchId(next); setItems(null); setNotice(""); void load(next); }} />
       )}
       {error && <p role="alert" className="mt-3 text-sm text-rose-700">{error}</p>}

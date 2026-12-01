@@ -2,9 +2,11 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 
 // M2.1: the admin appointments page edits places per exam/Spa slot of a branch on demand; staff
 // only read them; main keeps the original request shape (no branchId), and the server's 409
-// (below what later slots hold) is shown, not swallowed.
-async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
+// (below what later slots hold) is shown, not swallowed. Staff limited to some branches (session branchIds)
+// start on, and choose among, only those; any other branch answers 404 like the server.
+async function fixture(context: BrowserContext, role: 'admin' | 'staff', options: { branchIds?: string[]; failMainOnce?: boolean } = {}) {
   const items = [{ resourceGroup: 'exam', capacity: 2, defaultCapacity: 2, custom: false }, { resourceGroup: 'spa', capacity: 2, defaultCapacity: 2, custom: false }];
+  let mainFailures = options.failMainOnce ? 1 : 0;
   const state = { reads: [] as string[], patches: [] as Array<{ group: string; capacity: number; branchId?: string }> };
   const branch = (id: string, name: string) => ({ id, code: id.toUpperCase(), name, address: null, phone: null, openingHours: null, isActive: true,
     createdAt: '2026-11-30T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' });
@@ -14,13 +16,16 @@ async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
   await context.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
-    if (path === '/api/auth/me') return json({ user: { id: role + '-1', role, fullName: 'Slots ' + role, phone: '', permissions } });
+    if (path === '/api/auth/me') return json({ user: { id: role + '-1', role, fullName: 'Slots ' + role, phone: '', permissions, ...(options.branchIds ? { branchIds: options.branchIds } : {}) } });
     if (path === '/api/notifications/unread-count') return json({ unread: 0, asOf: new Date().toISOString() });
     if (path === '/api/appointments' && request.method() === 'GET') return json(empty);
-    if (path === '/api/branches') return json({ items: [branch('main', 'Nippon Pet Care'), branch('cn2', 'Chi nhánh 2')] });
+    if (path === '/api/branches') return json({ items: [branch('main', 'Nippon Pet Care'), branch('cn2', 'Chi nhánh 2'), branch('cn3', 'Chi nhánh 3')] });
     if (path === '/api/appointments/capacity' && request.method() === 'GET') {
       state.reads.push(url.search);
-      return json({ branchId: url.searchParams.get('branchId') ?? 'main', items });
+      const requested = url.searchParams.get('branchId') ?? 'main';
+      if (options.branchIds && !options.branchIds.includes(requested)) return json({ error: 'Không tìm thấy chi nhánh.' }, 404);
+      if (requested === 'main' && mainFailures > 0) { mainFailures--; return json({ error: 'Dịch vụ tạm thời không sẵn sàng.' }, 503); }
+      return json({ branchId: requested, items });
     }
     const patch = /^\/api\/appointments\/capacity\/(\w+)$/.exec(path);
     if (patch && request.method() === 'PATCH') {
@@ -65,4 +70,34 @@ test('staff read the slot capacities without a save button', async ({ context })
   await expect(page.getByLabel('Sức chứa Spa')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Lưu', exact: true })).toHaveCount(0);
   expect(state.patches).toEqual([]);
+});
+
+test('the branch selector is offered even when the first load fails, so another branch can still be loaded', async ({ context }) => {
+  const { page, state, panel } = await fixture(context, 'admin', { failMainOnce: true });
+  await page.getByText('Sức chứa khung giờ khám / Spa theo chi nhánh').click();
+  await expect(page.getByRole('alert').filter({ hasText: 'tạm thời không sẵn sàng' })).toBeVisible();
+  await expect(page.getByLabel('Sức chứa Khám bệnh')).toHaveCount(0);
+  await panel.getByLabel('Chi nhánh áp dụng').selectOption('cn2');
+  await expect(page.getByLabel('Sức chứa Khám bệnh')).toHaveValue('2');
+  expect(state.reads).toEqual(['', '?branchId=cn2']);
+});
+
+test('staff limited to branches open the panel on their first branch and are offered only those', async ({ context }) => {
+  const { page, state, panel } = await fixture(context, 'staff', { branchIds: ['cn2', 'cn3'] });
+  await page.getByText('Sức chứa khung giờ khám / Spa theo chi nhánh').click();
+  await expect(page.getByLabel('Sức chứa Khám bệnh')).toHaveValue('2');
+  const select = panel.getByLabel('Chi nhánh áp dụng');
+  await expect(select).toHaveValue('cn2');
+  await expect(select.locator('option')).toHaveText(['Chi nhánh 2', 'Chi nhánh 3']);
+  await select.selectOption('cn3');
+  await expect.poll(() => state.reads).toEqual(['?branchId=cn2', '?branchId=cn3']);
+  expect(state.patches).toEqual([]);
+});
+
+test('staff limited to a single branch read it without a selector or any request for the main branch', async ({ context }) => {
+  const { page, state, panel } = await fixture(context, 'staff', { branchIds: ['cn2'] });
+  await page.getByText('Sức chứa khung giờ khám / Spa theo chi nhánh').click();
+  await expect(page.getByLabel('Sức chứa Spa')).toHaveValue('2');
+  await expect(panel.getByLabel('Chi nhánh áp dụng')).toHaveCount(0);
+  expect(state.reads).toEqual(['?branchId=cn2']);
 });

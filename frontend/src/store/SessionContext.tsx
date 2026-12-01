@@ -5,7 +5,8 @@ import type { Owner } from '../types/owner';
 
 export type AuthRole = 'owner' | 'admin' | null;
 // AQ-05: `permissions` comes from Core's shared matrix (session responses only).
-export type SessionUser = Omit<Owner, 'petIds'> & { role: string; permissions?: string[] };
+// M2.2: `branchIds` is present only for a staff member or doctor limited to some branches (absent = the whole chain).
+export type SessionUser = Omit<Owner, 'petIds'> & { role: string; permissions?: string[]; branchIds?: string[] };
 type Registration = { fullName?: string; phone?: string; email: string; password: string; confirmPassword: string; address?: string };
 type Session = {
   user: SessionUser | null; authRole: AuthRole; userRole: string | null; isAuthReady: boolean;
