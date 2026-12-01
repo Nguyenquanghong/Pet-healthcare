@@ -11,6 +11,8 @@
 #                                                            # then database invariants checked with SQL (TET_* env)
 #   sudo LOAD_BRANCHES=4 bash deploy/vm/load/run.sh --stages 800  # the same users spread over main, cn2..cn4
 #   sudo VAX_BRANCHES=4 bash deploy/vm/load/run.sh --scenario vaccine   # the same rush spread over 4 branches
+#   sudo bash deploy/vm/load/run.sh --scenario hotspot       # a rush at main: is cn2 slowed? (branch-hotspot.mjs, HOT_* env)
+#   sudo bash deploy/vm/load/run.sh --scenario spillover     # main full: refused owners booked at cn2 (branch-spillover.mjs, SPILL_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
@@ -40,7 +42,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
-[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi|capacity-race)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi|capacity-race" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi|capacity-race|hotspot|spillover)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi|capacity-race|hotspot|spillover" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 # Branch scaling: the same load over main, cn2..cnN (steps: LOAD_BRANCHES, vaccine: VAX_BRANCHES); default 1 branch.
 LOAD_BRANCHES=${LOAD_BRANCHES:-1} VAX_BRANCHES=${VAX_BRANCHES:-1}
@@ -249,6 +251,68 @@ if len(s["branches"])>1:
 w=s["phases"]["wave1"]; print("INFO wave1 %d branch(es): %d requests, p50 %s ms, p95 %s ms, p99 %s ms, %s" % (len(s["branches"]), w["requests"], w["p50_ms"], w["p95_ms"], w["p99_ms"], w["status"]))' "$OUT/vaccine-summary.json" "$TOTAL" "$BY_BRANCH"
   } | tee "$OUT/vaccine-verdict.txt"
   end_scenario "$OUT/vaccine-verdict.txt"
+fi
+
+# Effect of the branches (phase2-plan/multi-branch-effect-prereg-20261202.md, B and C): two branches, main and cn2.
+if [ "$SCENARIO" = hotspot ] || [ "$SCENARIO" = spillover ]; then
+  BDAY=$(TZ=Asia/Ho_Chi_Minh date -d '+22 days' +%F)   # a day ahead, so the date stays bookable
+  ensure_branches 2
+  q() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
+  ON_DAY="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = DATE '$BDAY'"
+  ACTIVE="status NOT IN ('cancelled', 'no_show')"
+  booked_at() { q "SELECT coalesce(sum(booked), 0) FROM appointment_slot_usage WHERE branch_id = '$1' AND $ON_DAY"; }
+  OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
+fi
+
+if [ "$SCENARIO" = hotspot ]; then
+  echo "== rush at main on $BDAY while owners of main and cn2 keep using the system"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e HOT_DAY="$BDAY" $(scenario_env HOT_BG HOT_USERS HOT_AT HOT_BURST HOT_SECONDS) \
+    node:24-bookworm-slim node /load/branch-hotspot.mjs "$BASE" /out > "$OUT/hotspot.log" 2>&1 \
+    || { tail -n 20 "$OUT/hotspot.log"; fail "branch-hotspot.mjs failed; see $OUT/hotspot.log"; }
+  cat "$OUT/hotspot-report.txt"
+  OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
+  MAIN=$(booked_at main); CN2=$(booked_at cn2)
+  {
+    verdict "no slot above capacity (the database enforces it)" "$OVER" 0
+    verdict "the rush filled the day at main (19 slots x 2 = 38)" "$MAIN" 38
+    verdict "the rush booked nothing at cn2 that day" "$CN2" 0
+    GROUP=$(sed -n 's/^GROUP cn2 //p' "$OUT/hotspot-report.txt")
+    # An ineffective rush makes the run INVALID (prereg B), never a pass.
+    if [ "$MAIN" != 38 ]; then echo "RESULT INVALID (the rush did not fill the day at main)"; else echo "RESULT $GROUP"; fi
+  } | tee "$OUT/hotspot-verdict.txt"
+  grep -q '^FAIL' "$OUT/hotspot-verdict.txt" && { echo "scenario FAILED"; exit 1; }
+  echo "scenario done (the RESULT line is the verdict)"; exit 0
+fi
+
+if [ "$SCENARIO" = spillover ]; then
+  echo "== main full on $BDAY: refused owners book at cn2 (${SPILL_USERS:-60} owners)"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e SPILL_DAY="$BDAY" $(scenario_env SPILL_USERS SPILL_BURST) \
+    node:24-bookworm-slim node /load/branch-spillover.mjs "$BASE" /out > "$OUT/spillover.log" 2>&1 \
+    || { tail -n 20 "$OUT/spillover.log"; fail "branch-spillover.mjs failed; see $OUT/spillover.log"; }
+  OVER=$(q "SELECT count(*) FROM appointment_slot_usage WHERE booked > capacity")
+  MAIN=$(booked_at main); CN2=$(booked_at cn2)
+  # One active appointment per pet that day over both branches (each owner has one pet).
+  DUP=$(q "SELECT count(*) FROM (SELECT pet_id FROM appointments WHERE $ACTIVE AND appointment_date = DATE '$BDAY' GROUP BY pet_id HAVING count(*) > 1) x")
+  {
+    verdict "no slot above capacity (the database enforces it)" "$OVER" 0
+    verdict "main full (19 slots x 2 = 38)" "$MAIN" 38
+    verdict "no owner holds two appointments that day, over both branches" "$DUP" 0
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); main=int(sys.argv[2]); cn2=int(sys.argv[3])
+v=lambda ok,t: print(("PASS " if ok else "FAIL ")+t)
+ref, res = s["refused_main"], s["rescued_cn2"]
+if ref <= 38: v(res == ref, "every owner refused by main was booked at cn2 (%d of %d)" % (res, ref))
+else: v(cn2 == 38 and res == 38, "cn2 filled by refused owners (cn2 booked %d, rescued %d, want 38 and 38)" % (cn2, res))
+api = s["accepted_by_branch"]
+v(api.get("main", 0) == main and api.get("cn2", 0) == cn2, "API answers agree with the database per branch (API %s, DB main=%d cn2=%d)" % (api, main, cn2))
+v(s["server_errors"] == 0, "no 5xx or transport error (%d)" % s["server_errors"])
+v(not s["other_main_status"], "main answered only 201 or 409 (%s)" % s["other_main_status"])
+print("INFO %d owners: main took %d, refused %d, cn2 rescued %d (%s %%), rescue time p50 %s ms p95 %s ms, cn2 tries %s, stopped %s" % (s["users"], s["accepted_main"], ref, res, s["rescued_pct"], s["rescue_ms"]["p50"], s["rescue_ms"]["p95"], s["cn2_tries"], s["stopped"]))' "$OUT/spillover-summary.json" "$MAIN" "$CN2"
+  } | tee "$OUT/spillover-verdict.txt"
+  end_scenario "$OUT/spillover-verdict.txt"
 fi
 
 if [ "$SCENARIO" = failover ]; then
