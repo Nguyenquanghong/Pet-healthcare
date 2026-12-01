@@ -6,6 +6,7 @@
 #   sudo bash deploy/vm/load/run.sh --scenario tet           # Tết hotel rush (incl. multi-night overlaps): tet-rush.mjs
 #   sudo bash deploy/vm/load/run.sh --scenario vaccine       # free rabies vaccination day: Clinic slots (vaccine-rush.mjs)
 #   sudo bash deploy/vm/load/run.sh --scenario failover      # peak (2 Core): stop 1 Core replica mid-load, measure recovery
+#   sudo bash deploy/vm/load/run.sh --scenario multi         # two branches at once (multi-branch-rush.mjs, MB_* env)
 #                                                            # then database invariants checked with SQL (TET_* env)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
@@ -32,7 +33,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$STAGES" =~ ^[0-9]+(,[0-9]+)*$ ]] && [[ "$STAGE_SECONDS" =~ ^[0-9]+$ ]] && [ "$STAGE_SECONDS" -ge 40 ] \
   || { echo "--stages like 50,100,200 and --stage-seconds >= 40" >&2; exit 2; }
-[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover)$ ]] || { echo "--scenario steps|tet|vaccine|failover" >&2; exit 2; }
+[[ "$SCENARIO" =~ ^(steps|tet|vaccine|failover|multi)$ ]] || { echo "--scenario steps|tet|vaccine|failover|multi" >&2; exit 2; }
 USERS=$(tr ',' '\n' <<<"$STAGES" | sort -n | tail -n 1)
 
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
@@ -223,6 +224,68 @@ v(w["succeeded"]>0 and w["client_duplicate_ids"]==0 and w["unique_booking_ids"]=
   "idempotent writes under failover created 0 duplicates (client=%d unique, DB=%d, retried=%d)" % (w["unique_booking_ids"], db, w["retried_after_5xx"]))' "$OUT/failover-summary.json" "$DB_BOOKINGS"
   } | tee "$OUT/failover-verdict.txt"
   end_scenario "$OUT/failover-verdict.txt"
+fi
+
+if [ "$SCENARIO" = multi ]; then
+  MB_BRANCH2=${MB_BRANCH2:-cn2}
+  MB_PASSWORD=$(openssl rand -hex 16); export MB_PASSWORD
+  echo "== multi-branch rush (main + $MB_BRANCH2)"
+  # The load project has no staff accounts: create an admin and a doctor straight in Core's database (same pbkdf2 as Core).
+  docker run --rm --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" -e MB_PASSWORD \
+    node:24-bookworm-slim node /load/multi-branch-rush.mjs --admin-sql \
+    | compose exec -T postgres psql -U nipopeto -d nipopeto -v ON_ERROR_STOP=1 -q >/dev/null \
+    || fail "could not create the load admin and doctor"
+  docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
+    -e MB_PASSWORD -e MB_BRANCH2="$MB_BRANCH2" \
+    $(scenario_env MB_USERS MB_BURST_SECONDS MB_WAVE_CROSS_PCT MB_CAP_STANDARD MB_CAP_DELUXE MB_CAP_VIP MB_CAP_EXAM MB_SLOTS MB_RACE_PAIRS MB_RACE_STAY_NIGHTS MB_DOCTOR_PAIRS MB_FULL_EXTRA MB_READ_SECONDS MB_READ_CONCURRENCY MB_READ_SLEEP_MS MB_ADMIN_WRITE_BUDGET MB_SETUP_CONCURRENCY MB_NIGHTS MB_DAY MB_RACE_START MB_RACE_DAY MB_DOCTOR_DAY MB_FULL_NIGHT MB_FULL_DAY) \
+    node:24-bookworm-slim node /load/multi-branch-rush.mjs "$BASE" /out > "$OUT/multi.log" 2>&1 \
+    || { tail -n 20 "$OUT/multi.log"; fail "multi-branch-rush.mjs failed; see $OUT/multi.log"; }
+  head -n 1 "$OUT/multi.log"
+  S="$OUT/multi-summary.json"
+  pyj() { python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$S" "$1"; }
+  NIGHTS=$(pyj "','.join(s['windows']['hotel_nights'])"); DAYS=$(pyj "','.join(s['windows']['exam_days'])")
+  NIGHTS_SQL="ARRAY['${NIGHTS//,/\',\'}']::date[]"; DAYS_SQL="ARRAY['${DAYS//,/\',\'}']::date[]"
+  H_ACTIVE="('pending','confirmed','in_stay')"; A_ACTIVE="status NOT IN ('cancelled', 'no_show')"
+  q()  { compose exec -T postgres psql -U nipopeto -d nipopeto -tAc "$1"; }
+  cq() { compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tAc "$1"; }
+  ON_DAYS="resource_group = 'exam' AND (slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date = ANY($DAYS_SQL)"
+  EXAM_CAP=$(pyj "s['capacity']['exam_places_per_slot']['main']")
+  {
+    verdict "both branches exist and are active" "$(q "SELECT count(*) FROM branches WHERE id IN ('main','$MB_BRANCH2') AND is_active")" 2
+    for B in main "$MB_BRANCH2"; do
+      # Core: per branch, the API's 201s against the rows and the trigger counters
+      verdict "[$B] hotel bookings: API 201 = DB active rows" "$(q "SELECT count(*) FROM hotel_bookings WHERE branch_id = '$B' AND status IN $H_ACTIVE AND check_in = ANY($NIGHTS_SQL)")" "$(pyj "s['accepted']['by_branch']['$B']['hotel_bookings']")"
+      verdict "[$B] room-nights: API = booked (trigger)" "$(q "SELECT coalesce(sum(booked),0) FROM hotel_room_nights WHERE branch_id = '$B' AND night = ANY($NIGHTS_SQL)")" "$(pyj "s['accepted']['by_branch']['$B']['hotel_room_nights']")"
+      verdict "[$B] no room-night above capacity (the database enforces it)" "$(q "SELECT count(*) FROM hotel_room_nights WHERE branch_id = '$B' AND booked > capacity")" 0
+      verdict "[$B] booked = active bookings per night (no drift)" "$(q "SELECT count(*) FROM hotel_room_nights n WHERE n.branch_id = '$B' AND n.night = ANY($NIGHTS_SQL) AND n.booked <> (SELECT count(*) FROM hotel_bookings b WHERE b.branch_id = n.branch_id AND b.room_type = n.room_type AND b.status IN $H_ACTIVE AND b.check_in <= n.night AND b.check_out > n.night)")" 0
+      verdict "[$B] room-night capacity follows the branch's capacity row" "$(q "SELECT count(*) FROM hotel_room_nights n JOIN hotel_room_capacity c ON c.branch_id = n.branch_id AND c.room_type = n.room_type WHERE n.branch_id = '$B' AND n.night = ANY($NIGHTS_SQL) AND n.capacity <> c.capacity")" 0
+      # Clinic: per branch
+      verdict "[$B] appointments: API 201 = DB active rows" "$(cq "SELECT count(*) FROM appointments WHERE branch_id = '$B' AND $A_ACTIVE AND appointment_date = ANY($DAYS_SQL)")" "$(pyj "s['accepted']['by_branch']['$B']['appointments']")"
+      verdict "[$B] slot usage: API = booked (trigger)" "$(cq "SELECT coalesce(sum(booked),0) FROM appointment_slot_usage WHERE branch_id = '$B' AND $ON_DAYS")" "$(pyj "s['accepted']['by_branch']['$B']['appointments']")"
+      verdict "[$B] no slot above capacity (the database enforces it)" "$(cq "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = '$B' AND booked > capacity")" 0
+      verdict "[$B] slot capacity is the configured $EXAM_CAP" "$(cq "SELECT count(*) FROM appointment_slot_usage WHERE branch_id = '$B' AND $ON_DAYS AND capacity <> $EXAM_CAP")" 0
+      verdict "[$B] booked = active appointments per slot (no drift)" "$(cq "SELECT count(*) FROM appointment_slot_usage u WHERE u.branch_id = '$B' AND $ON_DAYS AND u.booked <> (SELECT count(*) FROM appointments a WHERE a.branch_id = u.branch_id AND a.$A_ACTIVE AND a.appointment_date = (u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AND a.appointment_time = to_char(u.slot_start AT TIME ZONE 'Asia/Ho_Chi_Minh', 'HH24:MI'))")" 0
+    done
+    # Chain-wide rules, whatever the branch
+    verdict "no pet with overlapping active stays across the chain (the database enforces it)" "$(q "SELECT count(*) FROM hotel_bookings a JOIN hotel_bookings b ON a.pet_id = b.pet_id AND a.id < b.id WHERE a.status IN $H_ACTIVE AND b.status IN $H_ACTIVE AND a.check_in < b.check_out AND b.check_in < a.check_out")" 0
+    verdict "no pet booked twice in one slot, any branch" "$(cq "SELECT count(*) FROM (SELECT 1 FROM appointments WHERE $A_ACTIVE AND appointment_date = ANY($DAYS_SQL) GROUP BY pet_id, appointment_date, appointment_time HAVING count(*) > 1) x")" 0
+    verdict "no doctor in two places in one slot, any branch" "$(cq "SELECT count(*) FROM (SELECT 1 FROM appointments WHERE $A_ACTIVE AND doctor_id IS NOT NULL AND appointment_date = ANY($DAYS_SQL) GROUP BY doctor_id, appointment_date, appointment_time HAVING count(*) > 1) x")" 0
+    python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); v=s["violations"]; r=s["race"]; f=s["main_full_second_open"]; c=s["wave_a"]["cross_branch_second_try"]
+t=lambda ok,m: print(("PASS " if ok else "FAIL ")+m)
+t(s["server_errors"]==0, "no 5xx or transport error (%d: %s)" % (s["server_errors"], s["server_error_samples"]))
+t(s["setup"]["final_errors"]==0 and not s["phase_errors"], "setup and every phase ran to the end (%s)" % s["phase_errors"])
+t(not s["notes"], "branches configured alike (%s)" % s["notes"])
+for k in ("hotel","appointment","doctor"):
+  p=r[k]
+  if p["pairs"]: t(p["ok_one_201_one_409"]==p["pairs"] and p["both_accepted_violation"]==0, "cross-branch race %s: exactly one 201 and one 409 per pair (%d of %d, winners %s, other %s)" % (k, p["ok_one_201_one_409"], p["pairs"], p["winners"], p["other_combos"]))
+for k in ("hotel","appointment"):
+  t(bool(f.get(k)) and f[k]["ok"], "main full, second branch still open and filled to its own capacity (%s)" % k)
+t(c["attempts"]>0 and c["after_accepted"]["accepted_violation"]==0 and not c["after_accepted"]["other"], "second branch refused after an accepted booking (%s)" % c["after_accepted"])
+t(v["total"]==0, "client-side invariants (%s)" % v)
+for k,x in s["latency"]["reads_by_scope"].items(): print("INFO read %s p50 %s ms p95 %s ms (%d req, %s)" % (k, x["p50_ms"], x["p95_ms"], x["requests"], x["status"]))' "$S"
+  } | tee "$OUT/multi-verdict.txt"
+  end_scenario "$OUT/multi-verdict.txt"
 fi
 
 echo "== fixture: $USERS owners through the API"
