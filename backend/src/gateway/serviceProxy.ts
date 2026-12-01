@@ -27,8 +27,6 @@ class DependencyStatus extends Error {
 // answering; it must not open the circuit for every other route of that service.
 const isDependencyFailure = (error: unknown) =>
   !(error instanceof DependencyStatus && error.response.headers.has('x-service-degraded'));
-const isDrainingRefusal = (response: Response) =>
-  response.status === 503 && response.headers.get('x-service-degraded') === 'draining';
 
 function gatewayBreaker(name: ProxyTarget['name']) {
   const key = name.toUpperCase();
@@ -51,17 +49,13 @@ async function send(target: ProxyTarget, req: Request, url: URL) {
   if (req.ip) headers['x-forwarded-for'] = req.ip;
   const body = ['POST', 'PATCH', 'PUT'].includes(req.method) ? JSON.stringify(req.body ?? {}) : undefined;
   if (body !== undefined) headers['content-type'] = 'application/json';
-  // One timeout for both attempts: a resend never stretches the time a Core connection is held.
-  const signal = AbortSignal.timeout(target.timeoutMs);
-  const attempt = () => fetch(url, { method: req.method, headers, body, redirect: 'error', signal });
-  let response = await attempt();
-  // An instance that is draining refuses before doing any work (runtime requestScope), so the request, whatever its
-  // method, is sent once more: the balancer in front of the service passes it to another instance. A rolling restart
-  // of one replica then costs no failed request while another replica is up.
-  if (isDrainingRefusal(response)) {
-    await response.body?.cancel();
-    response = await attempt();
-  }
+  const response = await fetch(url, {
+    method: req.method,
+    headers,
+    body,
+    redirect: 'error',
+    signal: AbortSignal.timeout(target.timeoutMs),
+  });
   if ([502, 503, 504].includes(response.status)) throw new DependencyStatus(response);
   return response;
 }

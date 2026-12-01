@@ -146,34 +146,21 @@ test('business answers and deliberate degradation never open the Clinic circuit'
   });
 });
 
-test('a draining instance: the request, a write too, is sent once more and never opens the circuit', async () => {
+test('a draining instance: its refusal reaches the client and never opens the circuit', async () => {
   await gateway({ CLINIC_GATEWAY_BREAKER_FAILURES: '2' }, async ({ base, token, state }) => {
-    const draining = { status: 503, body: { error: 'Service is draining.' }, headers: { 'X-Service-Degraded': 'draining', 'Retry-After': '1' } };
-    // One instance draining, the next one up: the client sees only the second answer.
-    let n = 0;
-    state.reply = () => (n++ % 2 === 0 ? draining : { status: 201, body: { id: 'a1' } });
-    for (let i = 0; i < 3; i++) {
-      const res = await fetch(base + '/api/appointments', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `k-${i}` }, body: JSON.stringify({ petId: 'p1' }) });
-      assert.equal(res.status, 201); assert.deepEqual(await res.json(), { id: 'a1' });
-    }
-    assert.equal(state.calls.length, 6, 'each write was sent twice');
-    for (let i = 0; i < 6; i += 2) {
-      assert.equal(state.calls[i + 1].body, state.calls[i].body, 'the same body is sent again');
-      assert.equal(state.calls[i + 1].headers['idempotency-key'], state.calls[i].headers['idempotency-key']);
-    }
-    // Every instance draining: one resend only, the refusal reaches the client, and the circuit stays closed.
-    state.reply = () => draining;
+    // The runtime marks the refusal of one draining instance (X-Service-Degraded: draining): not an outage.
+    state.reply = () => ({ status: 503, body: { error: 'Service is draining.' }, headers: { 'X-Service-Degraded': 'draining', 'Retry-After': '1' } });
     for (let i = 0; i < 4; i++) {
       const res = await fetch(base + '/api/appointments', { headers: { Authorization: `Bearer ${token}` } });
-      assert.equal(res.status, 503); assert.equal(res.headers.get('x-service-degraded'), 'draining'); assert.equal(res.headers.get('retry-after'), '1');
+      assert.equal(res.status, 503); assert.equal((await res.json()).error, 'Service is draining.');
+      assert.equal(res.headers.get('x-service-degraded'), 'draining'); assert.equal(res.headers.get('retry-after'), '1');
     }
-    assert.equal(state.calls.length, 14, 'two calls per request, no request refused by an open circuit');
-    // Any other 503 is not resent and still counts against the breaker.
+    assert.equal(state.calls.length, 4, 'sent once each, and no request refused by an open circuit');
+    // Any other 503 still counts against the breaker.
     state.reply = () => ({ status: 503, body: { error: 'down' } });
     for (let i = 0; i < 2; i++) assert.equal((await fetch(base + '/api/appointments', { headers: { Authorization: `Bearer ${token}` } })).status, 503);
-    assert.equal(state.calls.length, 16, 'an ordinary 503 is sent once');
     const open = await fetch(base + '/api/appointments', { headers: { Authorization: `Bearer ${token}` } });
-    assert.equal(open.status, 503); assert.equal(open.headers.get('x-service-degraded'), 'clinic'); assert.equal(state.calls.length, 16);
+    assert.equal(open.status, 503); assert.equal(open.headers.get('x-service-degraded'), 'clinic'); assert.equal(state.calls.length, 6);
   });
 });
 
