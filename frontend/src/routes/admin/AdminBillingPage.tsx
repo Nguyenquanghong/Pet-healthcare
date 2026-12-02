@@ -68,6 +68,9 @@ export function AdminBillingPage() {
   const [paymentInvoice, setPaymentInvoice] = useState<Invoice | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentError, setPaymentError] = useState("");
+  // FRONT-RECONCILE-HIDDEN (review 02/12): a reconcile is started from the list, so its failure is shown there, not in
+  // the payment dialog (closed at that moment).
+  const [reconcileError, setReconcileError] = useState<{ invoiceCode: string; message: string } | null>(null);
   const [paying, setPaying] = useState(false);
   const [rejectInvoice, setRejectInvoice] = useState<Invoice | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -135,6 +138,7 @@ export function AdminBillingPage() {
         </div>
       </div>
       {loadError && <p role="alert" className="mb-4 text-rose-700">{loadError}</p>}
+      {reconcileError && <p role="alert" className="mb-4 text-rose-700">Chưa đối soát được VNPay cho hóa đơn {reconcileError.invoiceCode}: <span>{reconcileError.message}</span>. Hãy thử lại sau.</p>}
       {loading && <p role="status" className="mb-4">Đang tải hóa đơn...</p>}
       {initialSourceKey && lookup.loading && <p role="status">Đang kiểm tra hóa đơn của dịch vụ...</p>}
       {initialSourceKey && lookup.error && <p role="alert" className="mb-4 text-rose-700">Chưa kiểm tra được hóa đơn của dịch vụ. <button className="underline" onClick={() => void lookup.reload()}>Thử lại</button></p>}
@@ -296,11 +300,11 @@ export function AdminBillingPage() {
                       <div className="flex items-center justify-end gap-1.5">
                         {canCollect && currentStatus === "unpaid" && inv.transferReviewStatus === "pending" && <button className="rounded-lg border px-2.5 py-1.5 text-xs" disabled={paying} onClick={() => { setRejectInvoice(inv); setRejectReason(""); setPaymentError(""); }}>Chưa nhận được tiền</button>}
                         {currentStatus === "unpaid" && inv.paymentChannel === "online" && <button disabled={paying} className="rounded-lg border px-2.5 py-1.5 text-xs" onClick={async () => {
-                          setPaying(true);
+                          setPaying(true); setReconcileError(null);
                           try {
                             const result = await apiClient.post<{ message: string }>(`/payments/${inv.id}/reconcile`);
                             toast(result.message); await loadInvoices();
-                          } catch (reason) { setPaymentError(reason instanceof Error ? reason.message : "Không thể đối soát VNPay."); }
+                          } catch (reason) { setReconcileError({ invoiceCode: inv.invoiceCode, message: reason instanceof Error ? reason.message : "Không thể đối soát VNPay." }); }
                           finally { setPaying(false); }
                         }}>Đối soát VNPay</button>}
                         <button
