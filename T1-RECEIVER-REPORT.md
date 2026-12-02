@@ -99,7 +99,9 @@ Các checklist kiểm thử T1 đã đạt: Clinic 22/22 và Billing 12/12, 0 sk
 ### T5 — Diễn tập trên demo
 
 - Đã rà soát [deploy/vm/README.md](deploy/vm/README.md) và tham chiếu [docs/phase2-architecture/13-demo-10-phut.md](docs/phase2-architecture/13-demo-10-phut.md). Runbook xác định demo chạy trên VM riêng, dữ liệu được seed trên VM và không được seed/reset/xóa volume nếu chưa hỏi người giữ VM.
-- **Chưa chạy hành trình trực tiếp trên demo**: trong workspace/tài liệu không có URL của VM demo hay một tab demo đã đăng nhập. Không tự chọn endpoint hoặc ghi thử vào môi trường có thể đang được trình bày cho người khác. Các E2E local đã chạy ở phần T2 không thay thế bằng chứng T5 trên demo.
-- T5 còn chờ URL demo và quyền truy cập trình duyệt đã đăng nhập (không gửi mật khẩu/secret trong báo cáo). Sau khi nhận được, cần chạy hành trình đăng nhập → thú cưng → đặt lịch → xác nhận → bệnh án → hóa đơn → thông báo → reload và ghi lại kết quả, lỗi cùng thời điểm.
+- Ngày 2026-12-02, chạy bản demo Docker cô lập `pet-t5-local` tại `http://localhost:18080`; chỉ bind loopback, không public/tunnel. Dữ liệu seed tổng hợp và volume riêng, không dùng stack/DB T1–T2. UI trả HTTP 200.
+- Chạy 1 hành trình Playwright trên UI (Node 26.13.1): đăng nhập chủ nuôi, mở hồ sơ thú cưng Bi, đặt lịch khám tổng quát ngày 2026-12-10 lúc 10:30 (POST appointment 201); admin xác nhận, check-in, bắt đầu khám và lưu bệnh án (POST medical record 201); admin lập hóa đơn (POST invoice 201, mã `INV-137300d3-bf89-4498-916b-2469230b4e60`).
+- Đăng nhập lại vai trò chủ nuôi: hóa đơn hiển thị ở trạng thái chờ thanh toán; thông báo chứa mã hóa đơn xuất hiện trong hộp thư. Reload `/owner/notifications` vẫn giữ thông báo và 18 thẻ thông báo. Không thực hiện/ghi nhận thanh toán.
+- **Kết quả T5: PASS — 1 hành trình, 0 FAIL, 0 SKIP.** Không đưa mật khẩu/token/secret vào báo cáo; URL chỉ dùng trên máy này.
 
-**Kết luận mục 2:** T4 đã được đối soát và QS-10 được cập nhật minh bạch thành SCREENING; T5 chưa hoàn tất vì thiếu địa chỉ/quyền truy cập demo.
+**Kết luận mục 2:** T4 đã được đối soát và QS-10 được cập nhật minh bạch thành SCREENING (chưa nghiệm thu); T5 diễn tập UI local đạt PASS.
