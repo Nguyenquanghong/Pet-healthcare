@@ -26,6 +26,8 @@ const checks=[
   {name:'notification branchId only for a branch other than main (Clinic writer and services)',protects:'M2.3, ADR-03',command:[process.execPath,'--test','tools/phase2/notification-branch.test.mjs']},
   {name:'medical record never completes an appointment outside the actor branches',protects:'M2.2, AQ-05',command:[process.execPath,'--test','tools/phase2/medical-branch-scope.test.mjs']},
   {name:'clinic dashboard keeps to the actor branches (appointment rows and counts)',protects:'M2.2, AQ-05',command:[process.execPath,'--test','tools/phase2/clinic-dashboard-branch.test.mjs']},
+  {name:'medical record lists show linked appointments only within the actor branches',protects:'M2.2, AQ-05, CL-01',command:[process.execPath,'--test','tools/phase2/cqrs/medical-lists.test.mjs']},
+  {name:'an owner books or moves only to a slot that has not started (staff may record one)',protects:'CL-02, functional correctness',command:[process.execPath,'--test','tools/phase2/appointment-past-slot.test.mjs']},
   {name:'availability counts the branch places per slot for a slot not booked yet',protects:'M2.1',command:[process.execPath,'--test','tools/phase2/availability-branch-capacity.test.mjs']},
   {name:'booking lifecycle matrix (every from x to, guards, roles)',protects:'P01, functional correctness',command:[process.execPath,'--test','tools/phase2/lifecycle-matrix.test.mjs']},
   {name:'frontend API types generated from OpenAPI (fresh, aliased)',protects:'AQ-07, NFR10',command:[process.execPath,'--test','tools/phase2/api-types.test.mjs']},

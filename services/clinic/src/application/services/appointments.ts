@@ -44,6 +44,14 @@ function appointmentDate(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
+// CL-02 (review 02/12): an owner books or moves only to a slot that has not started yet, the same instant the
+// availability marks as past. Staff and admins may still record one earlier today (a walk-in, a booking taken at the
+// desk). Here, inside the use case and so inside createOnce: a committed request replays its stored answer later.
+function ownerSlotNotStarted(actor: Actor, date: string, time: string, now = Date.now()) {
+  if (actor.role === 'owner' && vietnamInstant(date, time).getTime() <= now)
+    throw new BusinessError(422, 'The appointment time has already passed.');
+}
+
 export class AppointmentService {
   constructor(
     private readonly deps: AppointmentDependencies,
@@ -112,6 +120,7 @@ export class AppointmentService {
     if (!validDate(date)) throw new BusinessError(422, 'Enter a valid appointment date.');
     if (!timePattern.test(time)) throw new BusinessError(422, 'Enter a valid appointment time.');
     if (date < todayInVietnam()) throw new BusinessError(422, 'The appointment date cannot be in the past.');
+    ownerSlotNotStarted(actor, date, time);
     // P10: opening hours and slot grid here; overlap and capacity in the database.
     checkSlot(await this.deps.appointments.slotPolicy(type as AppointmentType), time);
 
@@ -168,6 +177,7 @@ export class AppointmentService {
     if (!validDate(date)) throw new BusinessError(422, 'Enter a valid appointment date.');
     if (!timePattern.test(time)) throw new BusinessError(422, 'Enter a valid appointment time.');
     if (date < todayInVietnam()) throw new BusinessError(422, 'The appointment date cannot be in the past.');
+    ownerSlotNotStarted(actor, date, time);
     checkSlot(await this.deps.appointments.slotPolicy(existing.type), time);
     return (await this.lifecycle.reschedule(actor, id, input.expectedRevision, {
       appointmentDate: appointmentDate(date),
