@@ -1,6 +1,7 @@
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
+import { branchScope } from '../../domain/branchScope.js';
 import type { PaymentGateway, PaymentRepository, IpnReply } from '../ports/payments.js';
 import type { BankTransferDetails } from '../ports/invoices.js';
 
@@ -25,8 +26,12 @@ export class PaymentsService {
     return { verified: this.gateway.verify(query) !== null };
   }
   async reconcile(actor: Actor, invoiceId: string, ip: string) {
-    if (!this.gateway.enabled()) throw new BusinessError(409, 'VNPay Sandbox chưa được cấu hình.');
-    const attempt = await this.repository.latest(invoiceId, actor.role === 'owner' ? actor.sub : undefined);
+    if (!this.gateway.canSettle()) throw new BusinessError(409, 'VNPay Sandbox chưa được cấu hình.');
+    const attempt = await this.repository.latest(
+      invoiceId,
+      actor.role === 'owner' ? actor.sub : undefined,
+      branchScope(actor),
+    );
     if (attempt.status === 'review')
       throw new BusinessError(409, 'Giao dịch cần cửa hàng đối soát với VNPay; không thu tiền lần nữa.');
     const result = await this.gateway.query(attempt, ip);

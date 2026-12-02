@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { vietnamDateOffsets } from './test-dates.mjs';
 import {topologyQueues,waitForQueueIdle} from './test-project.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -16,6 +17,7 @@ import { hashPasswordAsync } from '../../backend/dist/src/lib/password.js';
 import { createApp } from '../../services/notification/dist/app.js';
 import { actorVerifier } from '@nipopeto/runtime';
 import { CoreSendAuthorization } from '../../services/notification/dist/coreAuthorization.js';
+import { branchScopeVerifier } from '../../services/notification/dist/branchScope.js';
 import { ManualSend } from '../../services/notification/dist/manualSend.js';
 import { createPublicRescueDependencies } from '../../backend/dist/src/infrastructure/persistence/publicRescueRepository.js';
 import { validate, responseSchema } from './openapi-validate.mjs';
@@ -104,7 +106,7 @@ test.before(async () => {
   for (const [name,id,role] of [['owner',owner,'owner'],['other',other,'owner'],['admin',admin,'admin'],['doctor',doctor,'doctor'],['staff',staff,'staff']]) tokens[name] = signToken(id, role);
   pet = await core.pet.create({ data: { ownerId: owner, name: 'Synthetic P2 pet', species: 'dog', allergies: [], qrToken: randomUUID(), qrEnabled: true } });
   const reserve = createServer(); reserve.listen(0, '127.0.0.1'); await once(reserve, 'listening'); corePort = reserve.address().port; await close(reserve); coreUrl = `http://127.0.0.1:${corePort}`;
-  notificationServer = await listen(createApp(notification, actorVerifier(auth), new CoreSendAuthorization(coreUrl, credential, 1000)));
+  notificationServer = await listen(createApp(notification, actorVerifier(auth), new CoreSendAuthorization(coreUrl, credential, 1000), undefined, branchScopeVerifier(auth)));
   notificationUrl = `http://127.0.0.1:${notificationServer.address().port}`;
   await startCore();
   await declareTopology(broker, routes); connection = await brokerConnection(); channel = await connection.createConfirmChannel(); channel.on('error', () => {});
@@ -271,6 +273,25 @@ test('real DB failure of outbox insert rolls back the domain write without leaki
     assert.equal(await core.outboxEvent.count({ where: { envelope: { path: ['payload','relatedPetId'], equals: failedPet.id } } }), 0);
   } finally { await core.$executeRawUnsafe(`ALTER TABLE "OutboxEvent" DROP CONSTRAINT "${name}"`); }
 });
+test('NOTIF-BRANCH-SCOPE: through Core a branch-limited staff member sees only their branches, a changed assignment applies to the same token, and Notification alone refuses them without Core\'s proof', async () => {
+  const id = randomUUID(), password = await hashPasswordAsync('P2-fixture-password-only!');
+  await core.user.create({ data: { id, role: 'staff', fullName: `Scope ${run}`, email: `${id}@example.invalid`, branchIds: ['cn2'], ...password } });
+  const token = signToken(id, 'staff'), mark = `scope-${run}`, rows = {};
+  for (const [name, branchId] of [['cn2', 'cn2'], ['main', null]])
+    rows[name] = (await notification.notification.create({ data: { id: randomUUID(), recipientRole: 'admin', title: `${mark}-${name}`, message: 'Synthetic scope fixture', branchId } })).id;
+  const titles = async () => requireStatus(await request(`/api/notifications?q=${mark}`, { token }), 200).items.map(n => n.title).sort();
+  assert.deepEqual(await titles(), [`${mark}-cn2`]);
+  const hidden = await request(`/api/notifications/${rows.main}/read`, { token, method: 'PATCH' });
+  assert.equal(hidden.status, 404);
+  assert.equal((await notification.notification.findUniqueOrThrow({ where: { id: rows.main } })).status, 'sent');
+  await core.user.update({ where: { id }, data: { branchIds: ['main'] } });
+  assert.deepEqual(await titles(), [`${mark}-main`], 'the same token, the changed assignment');
+  await core.user.update({ where: { id }, data: { branchIds: [] } });
+  assert.deepEqual(await titles(), [`${mark}-cn2`, `${mark}-main`], 'no assignment is the whole chain');
+  // Not through Core (nginx split routes the inbox straight to Notification): no proof, so no rows.
+  const direct = await request(`/api/notifications?q=${mark}`, { token, base: notificationUrl });
+  assert.equal(direct.status, 403); assert.equal(direct.body.code, 'BRANCH_SCOPE_REQUIRED');
+});
 test('AQ-05 real password change through the API revokes the previous session; a new login works', async () => {
   const id = randomUUID(), email = `${id}@example.invalid`;
   await core.user.create({ data: { id, role: 'owner', fullName: `AQ-05 ${run}`, email, ...await hashPasswordAsync('P2-fixture-password-only!') } });
@@ -295,7 +316,7 @@ test('AQ-05 real password change through the API revokes the previous session; a
 });
 test('AQ-10 hotel stays: API 409 plus a database exclusion constraint for writers that bypass the service', async () => {
   const stayPet = await core.pet.create({ data: { ownerId: owner, name: 'AQ-10 stay pet', species: 'dog', allergies: [] } });
-  const day = n => new Date(Date.now() + 7 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const day = vietnamDateOffsets();
   const body = (from, to) => ({ petId: stayPet.id, checkIn: day(from), checkOut: day(to), roomType: 'standard', services: [] });
   requireStatus(await request('/api/hotel-bookings', { method: 'POST', key: randomUUID(), body: body(10, 13) }), 201);
   requireStatus(await request('/api/hotel-bookings', { method: 'POST', key: randomUUID(), body: body(12, 14) }), 409);
@@ -309,7 +330,7 @@ test('AQ-10 hotel stays: API 409 plus a database exclusion constraint for writer
 });
 test('AQ-10 capacity: the database refuses the booking beyond rooms per type and night, under concurrency too', async () => {
   // Far-future vip nights, unique per run, so earlier runs never share them.
-  const base = 3650 + Math.floor(Math.random() * 3000), day = n => new Date(Date.now() + 7 * 3600000 + (base + n) * 86400000).toISOString().slice(0, 10);
+  const base = 3650 + Math.floor(Math.random() * 3000), at = vietnamDateOffsets(), day = n => at(base + n);
   const pets = await Promise.all([1, 2, 3, 4, 5, 6].map(i => core.pet.create({ data: { ownerId: owner, name: 'AQ-10 capacity pet ' + i, species: 'cat', allergies: [] } })));
   const body = (p, from, to) => ({ petId: p.id, checkIn: day(from), checkOut: day(to), roomType: 'vip', services: [] });
   const nights = async () => Object.fromEntries((await core.hotelRoomNight.findMany({ where: { roomType: 'vip', night: { gte: new Date(day(0)), lt: new Date(day(5)) } }, orderBy: { night: 'asc' } })).map(n => [n.night.toISOString().slice(0, 10), n.booked]));

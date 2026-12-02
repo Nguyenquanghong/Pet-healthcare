@@ -15,6 +15,7 @@ process.env.JWT_SECRET = randomBytes(32).toString('hex');
 const person = (id, role, extra = {}) => ({ id, role, fullName: 'Name ' + id, username: null, phone: '', email: null, address: null, avatarUrl: null, createdAt: new Date(0), updatedAt: new Date(0), passwordHash: 'h', passwordSalt: 's', directoryRevision: 3, passwordChangedAt: null, ...extra });
 const pet = (id, ownerId) => ({ id, ownerId, name: 'Pet ' + id, species: 'dog', breed: null, gender: 'unknown', ageLabel: null, weightKg: null, microchipId: null, avatarUrl: null, healthStatus: 'healthy', allergies: [], notes: null, identifyingMarks: null, lastSeenLocation: null, qrToken: null, qrEnabled: true, showOwnerPhone: true, showOwnerEmail: false, showOwnerAddress: false, showMedicalAlerts: true, rescueNote: null, directoryRevision: 2 });
 const users = [person('o1', 'owner'), person('o2', 'owner'), person('s1', 'staff'), person('a1', 'admin'), person('d1', 'doctor'), person('x1', 'staff')];
+const branches = [{ id: 'main', name: 'Nippon Pet Care', isActive: true }, { id: 'cn2', name: 'Chi nhánh 2', isActive: true }, { id: 'closed', name: 'Đã đóng', isActive: false }];
 const pets = [pet('p1', 'o1'), pet('p2', 'o2'), pet('p3', 'x1')]; // p3's owner is not an owner account
 const personSelect = { id: true, username: true, phone: true, email: true, fullName: true, role: true, address: true, avatarUrl: true, createdAt: true, updatedAt: true, passwordHash: true, passwordSalt: true, directoryRevision: true };
 
@@ -31,6 +32,7 @@ function store({ rows = users, fail = false, petRows = pets } = {}) {
       findMany: async args => { record('user.findMany', args); const w = args.where; return rows.filter(u => u.role === w.role && (!w.id || w.id.in.includes(u.id)) && (!w.OR || w.OR.some(c => owned(u, c)))); },
     },
     pet: { findMany: async args => { record('pet.findMany', args); return petRows.filter(p => args.where.id.in.includes(p.id)); } },
+    branch: { findUnique: async args => { record('branch.findUnique', args); return branches.find(b => b.id === args.where.id) ?? null; } },
     $transaction: async (work, options) => { log.push({ name: '$transaction', form: Array.isArray(work) ? 'batch' : 'callback', options }); return Array.isArray(work) ? Promise.all(work) : work(db); },
   };
   return db;
@@ -56,7 +58,7 @@ async function reference(db, actor, bearer, data) {
 
 const holder = { db: null };
 const delegate = path => (...args) => path.reduce((value, key) => value[key], holder.db)(...args);
-const proxy = { user: { findUnique: delegate(['user', 'findUnique']), findFirst: delegate(['user', 'findFirst']), findMany: delegate(['user', 'findMany']) }, pet: { findMany: delegate(['pet', 'findMany']) }, $transaction: delegate(['$transaction']) };
+const proxy = { user: { findUnique: delegate(['user', 'findUnique']), findFirst: delegate(['user', 'findFirst']), findMany: delegate(['user', 'findMany']) }, pet: { findMany: delegate(['pet', 'findMany']) }, branch: { findUnique: delegate(['branch', 'findUnique']) }, $transaction: delegate(['$transaction']) };
 const app = express();
 mountDirectory(app, proxy, credential);
 const server = app.listen(0, '127.0.0.1');
@@ -158,4 +160,29 @@ test('a row that cannot be mapped to its DTO is the same 503 as a database failu
   const unmappable = [{ ...pet('p1', 'o1'), get allergies() { throw new Error('unmappable row'); } }];
   const failed = await ask({ petIds: ['p1'] }, { as: 's1', petRows: unmappable });
   assert.equal(failed.status, 503);assert.deepEqual(failed.body, { error: 'Core directory unavailable.' });
+});
+
+// M1 multi-branch, guardrail 1: Core never refuses for a branch. With branchId it always answers 200 and adds
+// branch {id,name,isActive} | null (Clinic decides 404/409, so its Core breaker never sees a 409); without branchId it
+// does not read branches and the body has no branch key (the golden bodies above stay byte-identical).
+test('M1: branchId adds branch (or null) to a 200 and is read in the same batch; without it nothing changes', async () => {
+  for (const [id, branch] of [['main', branches[0]], ['cn2', branches[1]], ['closed', branches[2]], ['nowhere', null]]) {
+    const { status, body, db } = await ask({ petIds: ['p1'], branchId: id }, { as: 'o1' });
+    assert.equal(status, 200, id);
+    assert.deepEqual(body.branch, branch, id);
+    assert.deepEqual(queryNames(db), ['user.findUnique', 'pet.findMany', 'user.findMany', 'branch.findUnique', '$transaction'], id);
+  }
+  const alone = await ask({ branchId: 'cn2' }, { as: 's1', path: 'lookup' });
+  assert.equal(alone.status, 200);
+  assert.deepEqual(alone.body.branch, branches[1]);
+  const without = await ask({ petIds: ['p1'] }, { as: 'o1' });
+  assert.ok(!('branch' in without.body));
+  assert.ok(!queryNames(without.db).includes('branch.findUnique'));
+  // a refusal stays the refusal it was: the branch never changes a status
+  assert.equal((await ask({ petIds: ['p2'], branchId: 'nowhere' }, { as: 'o1' })).status, 403);
+  for (const bad of ['', 'Main', 'cn_2', 7, null, ['cn2']]) {
+    const res = await ask({ branchId: bad }, { as: 's1' });
+    assert.equal(res.status, 422, JSON.stringify(bad));
+    assert.deepEqual(res.db.log, [], 'a malformed branchId is refused before any query');
+  }
 });

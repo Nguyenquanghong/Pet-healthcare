@@ -45,10 +45,11 @@ test('servicePrefixes lists the prefixes in declaration order', () => {
   assert.deepEqual(servicePrefixes('notification'), ['/api/notifications']);
 });
 
-test('prefixes are unique, none contains another, and both topologies are named', () => {
+test('prefixes are unique, none contains another, and the three topologies are named', () => {
   const prefixes = gatewayRoutes.map(r => r.prefix);
   assert.equal(new Set(prefixes).size, prefixes.length);
   for (const a of prefixes)
     for (const b of prefixes) if (a !== b) assert.ok(!b.startsWith(a + '/'), `${a} covers ${b}`);
-  assert.deepEqual(Object.keys(gatewayTopologies).sort(), ['core-ingress', 'direct']);
+  assert.deepEqual(Object.keys(gatewayTopologies).sort(), ['clinic-direct', 'core-ingress', 'direct']);
+  assert.deepEqual(gatewayTopologies['clinic-direct'].direct, ['clinic']);
 });

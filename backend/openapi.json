@@ -828,6 +828,16 @@
               "maxLength": 128
             },
             "description": "unbilled: eligible sources with no existing invoice."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1 multi-branch: only appointments of this branch; absent lists every branch."
           }
         ]
       },
@@ -860,6 +870,9 @@
                 }
               }
             }
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
           },
           "409": {
             "description": "Slot, revision or request key conflict. P10 codes: APPOINTMENT_SLOT_FULL (no place left in a 30-minute slot of the visit), APPOINTMENT_PET_OVERLAP (the pet has another visit in that time), APPOINTMENT_DOCTOR_BUSY.",
@@ -1642,6 +1655,9 @@
               "maxLength": 128
             },
             "description": "unbilled: eligible sources with no existing invoice."
+          },
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
           }
         ]
       },
@@ -1932,6 +1948,16 @@
               ]
             },
             "description": "Inbox tab; omitted or all lists every notification. counts has category:<tab> for each non-empty tab and category:all."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M2.3 multi-branch: omitted, empty or all lists every branch (counts follow the filter). main matches rows of the main branch and rows without a branch (written before M2.3, or chain-wide); any other slug matches that branch only. The unread-count badge stays chain-wide."
           }
         ]
       }
@@ -2228,6 +2254,9 @@
               "maxLength": 128
             },
             "description": "Optional database filter. Use all or omit for no filter."
+          },
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
           },
           {
             "name": "appointmentId",
@@ -4002,6 +4031,9 @@
               "maxLength": 128
             },
             "description": "Optional database filter. Use all or omit for no filter."
+          },
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
           }
         ],
         "responses": {
@@ -4101,6 +4133,16 @@
               "maxLength": 200
             },
             "description": "Staff only."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: the branch whose slots are counted (main when absent); 404 unknown, 409 inactive."
           }
         ],
         "responses": {
@@ -4158,6 +4200,16 @@
               ]
             },
             "description": "Service group."
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: count only this branch; absent counts every branch."
           }
         ],
         "responses": {
@@ -4232,6 +4284,9 @@
               "pattern": "^[1-9][0-9]{3}-(0[1-9]|1[0-2])$"
             },
             "description": "Optional month in UTC+7. Paid totals use paidAt; outstanding totals use issuedAt."
+          },
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
           }
         ],
         "responses": {
@@ -4469,7 +4524,12 @@
             }
           }
         },
-        "operationId": "getCoreDashboard"
+        "operationId": "getCoreDashboard",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/BranchIdFilter"
+          }
+        ]
       }
     },
     "/dashboard/clinic": {
@@ -4584,6 +4644,16 @@
               ],
               "default": "all"
             }
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: count only this branch; absent counts every branch. Part of the cache key."
           }
         ],
         "responses": {
@@ -4786,10 +4856,28 @@
           "403": {
             "$ref": "#/components/responses/ApiError"
           },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
           "default": {
             "$ref": "#/components/responses/ApiError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M1: the branch (main when absent); 404 when there is no such branch."
+          }
+        ]
       }
     },
     "/hotel-capacity/{roomType}": {
@@ -4831,6 +4919,11 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 1000
+                  },
+                  "branchId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,40}$",
+                    "description": "M1: the branch (main when absent)."
                   }
                 },
                 "required": [
@@ -4870,6 +4963,504 @@
             "$ref": "#/components/responses/ApiError"
           },
           "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/branches": {
+      "get": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Branches of the chain (every signed-in role)",
+        "operationId": "get_api_branches",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M1: the active branches; includeInactive=true also lists inactive ones and needs branch.manage.",
+        "parameters": [
+          {
+            "name": "includeInactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Branches",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Branch"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Add a branch (admin)",
+        "operationId": "post_api_branches",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M1: branch.manage. Creates the branch and its default room capacities (standard 10, deluxe 5, vip 2) in one transaction; 409 when the id or code is taken.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branch": {
+                      "$ref": "#/components/schemas/Branch"
+                    }
+                  },
+                  "required": [
+                    "branch"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/branches/{id}": {
+      "patch": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Change a branch (admin)",
+        "operationId": "patch_api_branches_id",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M1: branch.manage. The id never changes; main cannot be deactivated (409).",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BranchPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branch": {
+                      "$ref": "#/components/schemas/Branch"
+                    }
+                  },
+                  "required": [
+                    "branch"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/appointments/capacity": {
+      "get": {
+        "tags": [
+          "Appointments"
+        ],
+        "summary": "Places per slot of a branch (staff)",
+        "operationId": "get_api_appointments_capacity",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.1: booking.manage. Each resource group with the branch's own places per slot, else the chain default. Inactive branches are listed too.",
+        "parameters": [
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "main when absent; 404 when there is no such branch."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Capacities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branchId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SlotCapacity"
+                      }
+                    }
+                  },
+                  "required": [
+                    "branchId",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/appointments/capacity/{resourceGroup}": {
+      "patch": {
+        "tags": [
+          "Appointments"
+        ],
+        "summary": "Change places per slot of a branch (admin)",
+        "operationId": "patch_api_appointments_capacity_resourceGroup",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.1: appointment.capacity.manage. Applies to today and later slots of the branch; 409 when one of them already holds more bookings.",
+        "parameters": [
+          {
+            "name": "resourceGroup",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "branchId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,40}$",
+                    "description": "main when absent."
+                  }
+                },
+                "required": [
+                  "capacity"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branchId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    },
+                    "capacity": {
+                      "$ref": "#/components/schemas/SlotCapacity"
+                    }
+                  },
+                  "required": [
+                    "branchId",
+                    "capacity"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/branches/staff": {
+      "get": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Staff and doctors with their branches (admin)",
+        "operationId": "get_api_branches_staff",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.2: branch.manage. Admins are never limited to branches and are not listed.",
+        "responses": {
+          "200": {
+            "description": "Staff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StaffBranches"
+                      }
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/branches/staff/{userId}": {
+      "put": {
+        "tags": [
+          "Branches"
+        ],
+        "summary": "Set the branches of a staff member or doctor (admin)",
+        "operationId": "put_api_branches_staff_userId",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.2: branch.manage. Takes effect on their next request (Core reads it from the account). Empty branchIds = the whole chain.",
+        "parameters": [
+          {
+            "name": "userId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "branchIds": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    }
+                  }
+                },
+                "required": [
+                  "branchIds"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "staff": {
+                      "$ref": "#/components/schemas/StaffBranches"
+                    }
+                  },
+                  "required": [
+                    "staff"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
             "$ref": "#/components/responses/ApiError"
           },
           "422": {
@@ -5014,6 +5605,16 @@
           "maxLength": 128
         },
         "description": "Optional database filter. Use all or omit for no filter."
+      },
+      "BranchIdFilter": {
+        "name": "branchId",
+        "in": "query",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{2,40}$"
+        },
+        "description": "M1 multi-branch: only rows of this branch; absent lists every branch."
       }
     },
     "securitySchemes": {
@@ -5159,6 +5760,8 @@
                 "booking.reopen",
                 "hotel.care-note.write",
                 "hotel.capacity.manage",
+                "branch.manage",
+                "appointment.capacity.manage",
                 "medical-record.write",
                 "medical-record.assign-doctor",
                 "medical-record.history",
@@ -5173,6 +5776,13 @@
               ]
             },
             "description": "AQ-05: only in session responses (login, register, /auth/me). What the shared permission matrix lets this role do; a UI hint, every request is still authorized by the server."
+          },
+          "branchIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "M2.2: present only for a staff member or doctor limited to some branches (absent = the whole chain)."
           }
         },
         "required": [
@@ -5461,6 +6071,11 @@
             "items": {
               "$ref": "#/components/schemas/BookingAction"
             }
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch of the appointment (immutable)."
           }
         },
         "required": [
@@ -5716,6 +6331,11 @@
             "items": {
               "$ref": "#/components/schemas/BookingAction"
             }
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch of the stay (immutable)."
           }
         },
         "required": [
@@ -5838,6 +6458,11 @@
           "sentByStaffId": {
             "type": "string",
             "nullable": true
+          },
+          "branchId": {
+            "type": "string",
+            "nullable": true,
+            "description": "M2.3: set only for a branch other than main; null or absent = main or chain-wide."
           },
           "createdAt": {
             "type": "string",
@@ -6024,6 +6649,11 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: the branch that issued the invoice (immutable)."
           }
         },
         "required": [
@@ -6648,6 +7278,11 @@
           },
           "ownerNote": {
             "type": "string"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; main when absent. 404 unknown, 409 inactive (decided by Clinic). A named branch names the clinic."
           }
         },
         "required": [
@@ -6946,6 +7581,11 @@
           },
           "ownerNote": {
             "type": "string"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; main when absent. 404 unknown, 409 inactive."
           }
         },
         "required": [
@@ -7803,6 +8443,11 @@
           "time": {
             "type": "string",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "M1: optional; absent means main (snapshots stored before multi-branch, and main itself)."
           }
         }
       },
@@ -8573,6 +9218,198 @@
           "accountNumber",
           "accountHolder",
           "isDemo"
+        ]
+      },
+      "Branch": {
+        "type": "object",
+        "description": "M1: a branch of the clinic chain. id is a stable slug; main always exists and is active.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$"
+          },
+          "code": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "openingHours": {
+            "type": "string",
+            "nullable": true
+          },
+          "isActive": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "address",
+          "phone",
+          "openingHours",
+          "isActive",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "BranchInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "code",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[A-Za-z0-9-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 30,
+            "nullable": true
+          },
+          "openingHours": {
+            "type": "string",
+            "maxLength": 120,
+            "nullable": true
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BranchPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "description": "id never changes; main cannot be deactivated (409).",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40,
+            "pattern": "^[A-Za-z0-9-]+$"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 300,
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 30,
+            "nullable": true
+          },
+          "openingHours": {
+            "type": "string",
+            "maxLength": 120,
+            "nullable": true
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SlotCapacity": {
+        "type": "object",
+        "description": "M2.1: places per 30-minute slot of a resource group at a branch: its own, else the chain default.",
+        "properties": {
+          "resourceGroup": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "defaultCapacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "custom": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resourceGroup",
+          "capacity",
+          "defaultCapacity",
+          "custom"
+        ]
+      },
+      "StaffBranches": {
+        "type": "object",
+        "description": "M2.2: a staff member or doctor and the branches they work at; empty = the whole chain.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "fullName": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "doctor",
+              "staff"
+            ]
+          },
+          "branchIds": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "fullName",
+          "role",
+          "branchIds"
         ]
       }
     }

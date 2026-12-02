@@ -36,6 +36,8 @@ export class PublicRescueService {
     const finderPhone = typeof input.finderPhone === 'string' ? input.finderPhone.trim() : '';
     const location = typeof input.location === 'string' ? input.location.trim() : '';
     if (!finderPhone || !location) throw new BusinessError(422, 'Phone number and found location are required.');
+    const finderName = optionalText(input.finderName, 'Finder name'),
+      note = optionalText(input.note, 'Note');
     return this.deps.unitOfWork.run(async repo => {
       await repo.lockPet(pet.id);
       if (await repo.hasRecentReport(pet.id, finderPhone, new Date(this.now().getTime() - RESCUE_DEDUP_MS)))
@@ -44,8 +46,8 @@ export class PublicRescueService {
         petId: pet.id,
         finderPhone,
         location,
-        finderName: input.finderName?.trim() || null,
-        note: input.note?.trim() || null,
+        finderName,
+        note,
       });
       await repo.notifyOwner({
         recipientOwnerId: pet.ownerId,
@@ -59,4 +61,12 @@ export class PublicRescueService {
       return { merged: false };
     });
   }
+}
+
+// RESCUE-NONSTRING-OPTIONAL (review 02/12): the public form's optional fields are text, empty or absent; a number,
+// array or object was trimmed and answered 500. It is a 422 now, before anything is written.
+function optionalText(value: unknown, label: string): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') throw new BusinessError(422, `${label} must be text.`);
+  return value.trim() || null;
 }

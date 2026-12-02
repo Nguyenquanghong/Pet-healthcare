@@ -1,5 +1,6 @@
 export type HotelBookingValue = {
   id: string;
+  branchId: string;
   petId: string;
   ownerId: string;
   checkIn: Date;
@@ -30,6 +31,7 @@ export type CareNoteValue = {
 };
 
 export type HotelBookingWrite = {
+  branchId: string;
   petId: string;
   ownerId: string;
   checkIn: Date;
@@ -55,6 +57,8 @@ export interface HotelBookingRepository {
   list(ownerId?: string): Promise<HotelBookingValue[]>;
   find(id: string): Promise<HotelBookingValue | null>;
   findPet(id: string): Promise<{ id: string; ownerId: string; name: string } | null>;
+  // M1: the branch a stay is booked at (never asked for main, which always exists and is active).
+  findBranch(id: string): Promise<{ id: string; name: string; isActive: boolean } | null>;
   findWithPet(id: string): Promise<{ booking: HotelBookingValue; petName: string } | null>;
   lockActor(id: string): Promise<void>;
   lockPet(id: string): Promise<void>;
@@ -75,6 +79,8 @@ export interface HotelNotificationWriter {
     actionUrl: string;
     relatedPetId: string;
     relatedBookingId: string;
+    // M2.3: the branch of the stay; the outbox sends it only when it is not main.
+    branchId?: string;
   }): Promise<void>;
 }
 

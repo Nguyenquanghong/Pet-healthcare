@@ -5,6 +5,8 @@ import type { Invoice } from "../../types/invoice";
 import { formatCurrency } from "../../utils/formatCurrency";
 import { useApiQuery } from '../../services/useApiQuery';
 import { vietnamIsoDate } from "../../utils/date";
+import { useBranches } from "../../services/useBranches";
+import { BranchFilter } from "../../components/ui/BranchSelect";
 
 type Range = "all" | "this_month" | "last_month";
 const vietnamMonth = (date: Date) => vietnamIsoDate(date.getTime()).slice(0, 7);
@@ -14,7 +16,10 @@ export function AdminAnalyticsPage() {
   const currentMonth = vietnamMonth(new Date());
   const previousMonth = vietnamMonth(new Date(Date.UTC(Number(currentMonth.slice(0, 4)), Number(currentMonth.slice(5, 7)) - 2, 1)));
   const selectedMonth = range === "this_month" ? currentMonth : range === "last_month" ? previousMonth : null;
-  const query = useApiQuery<{ received: number; hotel: number; appointment: number; outstanding: number; paidCount: number; unpaidCount: number }>("/invoices/summary" + (selectedMonth ? "?month=" + selectedMonth : ""), { refreshOnTick: true });
+  const [branchFilter, setBranchFilter] = useState("all");
+  const { branches } = useBranches();
+  const params = new URLSearchParams({ ...(selectedMonth ? { month: selectedMonth } : {}), ...(branchFilter !== "all" ? { branchId: branchFilter } : {}) }).toString();
+  const query = useApiQuery<{ received: number; hotel: number; appointment: number; outstanding: number; paidCount: number; unpaidCount: number }>("/invoices/summary" + (params ? "?" + params : ""), { refreshOnTick: true });
   const figures = query.data ?? { received: 0, hotel: 0, appointment: 0, outstanding: 0, paidCount: 0, unpaidCount: 0 }, { loading, error } = query;
   const refresh = () => query.reload().catch(() => undefined);
 
@@ -25,7 +30,8 @@ export function AdminAnalyticsPage() {
         <h2 className="text-xl font-bold">Thu tiền theo hóa đơn</h2>
         <p className="text-sm text-slate-600">Đã thu tính theo thời điểm xác nhận thanh toán; chờ thu tính theo ngày phát hành hóa đơn.</p>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <BranchFilter id="summary-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} />
         <label className="text-sm">Khoảng thời gian
           <select value={range} onChange={event => setRange(event.target.value as Range)} className="ml-2 rounded-lg border p-2">
             <option value="all">Tất cả</option>

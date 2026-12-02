@@ -6,9 +6,10 @@ import type { PaymentRepository, PaymentResult } from '../../application/ports/p
 
 export class PrismaPaymentRepository implements PaymentRepository {
   constructor(private readonly db: PrismaClient) {}
-  async latest(invoiceId: string, ownerId?: string) {
+  async latest(invoiceId: string, ownerId?: string, branches?: string[] | null) {
     const invoice = await this.db.invoice.findUnique({ where: { id: invoiceId } });
-    if (!invoice || (ownerId && invoice.ownerId !== ownerId)) throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
+    if (!invoice || (ownerId && invoice.ownerId !== ownerId) || (branches && !branches.includes(invoice.branchId)))
+      throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
     const attempt = await this.db.paymentAttempt.findFirst({ where: { invoiceId }, orderBy: { createdAt: 'desc' } });
     if (!attempt) throw new BusinessError(409, 'Hóa đơn chưa có giao dịch VNPay.');
     return attempt;
@@ -82,11 +83,27 @@ export class PrismaPaymentRepository implements PaymentRepository {
             title: 'Cần đối soát VNPay',
             message: `Giao dịch ${attempt.id} thành công nhưng hóa đơn ${invoice.invoiceCode} đã có trạng thái khác.`,
             actionUrl: '/admin/billing',
+            branchId: invoice.branchId,
           });
         } else {
           await tx.invoice.update({
             where: { id: invoice.id },
             data: { paymentStatus: 'paid', paymentChannel: 'online', paymentMethod: 'vnpay', paidAt: new Date() },
+          });
+          // This is the system's receipt time, not the bank's vnp_PayDate.
+          // The invoice lock and terminal-attempt check above make IPN/querydr retries idempotent.
+          await tx.paymentEvent.create({
+            data: {
+              invoiceId: invoice.id,
+              action: 'payment_confirmed',
+              fromStatus: invoice.paymentStatus,
+              toStatus: 'paid',
+              actorId: 'system:vnpay',
+              actorName: 'VNPay',
+              actorRole: 'system',
+              reference: result.transactionNo,
+              reason: 'VNPay: thời điểm hệ thống ghi nhận kết quả, không phải thời điểm ngân hàng thu tiền.',
+            },
           });
           await writeNotification(tx, {
             recipientOwnerId: invoice.ownerId,
@@ -95,6 +112,7 @@ export class PrismaPaymentRepository implements PaymentRepository {
             title: 'Thanh toán VNPay thành công',
             message: `Đã nhận thanh toán cho hóa đơn ${invoice.invoiceCode}.`,
             actionUrl: '/owner/billing',
+            branchId: invoice.branchId,
           });
         }
         return { RspCode: '00', Message: 'Confirm Success' };

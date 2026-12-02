@@ -9,6 +9,8 @@ export type LifecycleBooking = {
   statusRevision: number;
   internalNote?: string | null;
   ownerNote?: string | null;
+  // M2.2: checked against a branch-scoped actor (absent on rows read before multi-branch: main).
+  branchId?: string;
 };
 export type StatusEvent = {
   id: string;

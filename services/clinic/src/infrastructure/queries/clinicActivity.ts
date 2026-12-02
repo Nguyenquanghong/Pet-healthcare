@@ -23,6 +23,7 @@ export function activitySourceStatement(filter: ActivityFilter) {
     FROM appointments a
     WHERE a.appointment_date >= ${filter.previousFrom}::date
       AND a.appointment_date <= ${filter.to}::date ${categorySql(filter, Prisma.sql`a.type`)}
+      ${filter.branchId ? Prisma.sql`AND a.branch_id = ${filter.branchId}` : Prisma.empty}
     GROUP BY a.appointment_date, a.type, a.status`;
 }
 
@@ -120,7 +121,16 @@ export class ClinicActivityQueries {
   async read(filter: ActivityFilter): Promise<ActivityResponse> {
     const deadline = this.now() + 2500,
       mode = this.mode;
-    const key = JSON.stringify(['activity-v1', 'admin', filter.from, filter.to, filter.groupBy, filter.category]);
+    // M1: the branch is part of the key, so two branches never share a cached snapshot.
+    const key = JSON.stringify([
+      'activity-v1',
+      'admin',
+      filter.from,
+      filter.to,
+      filter.groupBy,
+      filter.category,
+      filter.branchId ?? 'all',
+    ]);
     let snapshot: Snapshot,
       cached = false;
     const value = this.cache.get(key),

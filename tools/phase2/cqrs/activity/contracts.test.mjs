@@ -9,7 +9,10 @@ test('Clinic and Core publish the same valid admin activity contract under their
   for(const [doc,path] of [[clinic,'/api/dashboard/clinic/activity'],[core,'/dashboard/clinic/activity']]){
     const route=doc.paths[path].get;
     assert.deepEqual(route.security,[{BearerAuth:[]}]);assert.deepEqual(Object.keys(route.responses).sort(),['200','401','403','422','503','default']);
-    assert.deepEqual(route.parameters.map(p=>p.name),['from','to','groupBy','category']);
+    // M2.3: the activity is filtered by branch, as the other admin dashboards.
+    assert.deepEqual(route.parameters.map(p=>p.name),['from','to','groupBy','category','branchId']);
     await SwaggerParser.validate(doc);
   }
+  // Both base paths take the same parameters (name, place, schema), not only the same names.
+  assert.deepEqual(clinic.paths['/api/dashboard/clinic/activity'].get.parameters,core.paths['/dashboard/clinic/activity'].get.parameters);
 });

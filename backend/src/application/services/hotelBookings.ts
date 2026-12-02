@@ -4,6 +4,8 @@ import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
 import { todayInVietnam as vietnamDate } from '../../domain/validation.js';
 import { createHash } from 'node:crypto';
+import { DEFAULT_BRANCH_ID, isBranchId } from '@nipopeto/contracts';
+import { assertInBranchScope, branchScope } from '../../domain/branchScope.js';
 import pricing from '../../domain/pricing.json' with { type: 'json' };
 import type { HotelDependencies, HotelBookingValue, CareNoteValue } from '../ports/hotelBookings.js';
 
@@ -15,12 +17,16 @@ export type HotelCreateInput = {
   serviceKeys?: unknown;
   ownerNote?: unknown;
   requestKey?: string;
+  // M1: optional; absent (or empty) books at main, as every client did before.
+  branchId?: unknown;
 };
 export type HotelStatusInput = LifecycleInput;
 export type CareNoteInput = { note?: string; eatingStatus?: string; mood?: string; visibleToOwner?: boolean };
 
 const roomRates: Record<string, number> = pricing.roomRates;
 const serviceRates: Record<string, number> = pricing.hotelServiceRates;
+const requestFingerprint = (fields: Record<string, unknown>) =>
+  createHash('sha256').update(JSON.stringify(fields)).digest('hex');
 const statuses = ['pending', 'confirmed', 'in_stay', 'checked_out', 'cancelled', 'rejected'];
 
 export class HotelBookingsService {
@@ -36,7 +42,24 @@ export class HotelBookingsService {
     const booking = await this.deps.bookings.find(id);
     if (!booking || (actor.role === 'owner' && booking.ownerId !== actor.sub))
       throw new BusinessError(404, 'Không tìm thấy đặt phòng.');
+    assertInBranchScope(actor, booking.branchId, 'Không tìm thấy đặt phòng.');
     return booking;
+  }
+
+  // M1: the branch a stay is booked at: main when the request names none (never looked up: it always exists and is
+  // active, so a client without branchId reads nothing new); 422 malformed, 404 unknown, 409 inactive. Only a branch
+  // other than main enters the request fingerprint, so a stored main request replays unchanged and the same request
+  // key sent for another branch is a different request (409).
+  // M2.2: a scoped staff member books only at their branches (another branch does not exist for them).
+  private async bookingBranch(raw: unknown, actor: Actor) {
+    const branchId = raw === undefined || raw === null || raw === '' ? DEFAULT_BRANCH_ID : raw;
+    if (!isBranchId(branchId)) throw new BusinessError(422, 'Mã chi nhánh không hợp lệ.');
+    assertInBranchScope(actor, branchId, 'Không tìm thấy chi nhánh.');
+    if (branchId === DEFAULT_BRANCH_ID) return { branchId, branch: null };
+    const branch = await this.deps.bookings.findBranch(branchId);
+    if (!branch) throw new BusinessError(404, 'Không tìm thấy chi nhánh.');
+    if (!branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng nhận đặt phòng.');
+    return { branchId, branch };
   }
 
   async create(actor: Actor, input: HotelCreateInput): Promise<HotelBookingValue> {
@@ -85,18 +108,16 @@ export class HotelBookingsService {
     if (!Number.isSafeInteger(totalAmount) || totalAmount > 9_999_999_999)
       throw new BusinessError(422, 'Tổng tiền lưu trú vượt giới hạn hóa đơn VND.');
     const ownerNote = (input.ownerNote as string | undefined)?.trim() || null;
-    const fingerprint = createHash('sha256')
-      .update(
-        JSON.stringify({
-          petId: pet.id,
-          checkIn: input.checkIn,
-          checkOut: input.checkOut,
-          roomType,
-          serviceKeys: [...serviceKeys].sort(),
-          ownerNote,
-        }),
-      )
-      .digest('hex');
+    const { branchId, branch } = await this.bookingBranch(input.branchId, actor);
+    const fingerprint = requestFingerprint({
+      petId: pet.id,
+      checkIn: input.checkIn,
+      checkOut: input.checkOut,
+      roomType,
+      serviceKeys: [...serviceKeys].sort(),
+      ownerNote,
+      ...(branchId !== DEFAULT_BRANCH_ID ? { branchId } : {}),
+    });
     const booking = await this.deps.unitOfWork.run(async ({ bookings, notifications }) => {
       // Lock order is actor -> pet. Actor lock serializes a reused key across pets;
       // pet lock serializes overlapping requests from different actors.
@@ -115,6 +136,7 @@ export class HotelBookingsService {
       if (await bookings.hasOverlappingStay(pet.id, checkIn, checkOut))
         throw new BusinessError(409, 'Thú cưng đã có lịch lưu trú trùng khoảng ngày này.');
       const created = await bookings.create({
+        branchId,
         petId: pet.id,
         ownerId: pet.ownerId,
         checkIn,
@@ -130,10 +152,11 @@ export class HotelBookingsService {
         recipientRole: 'admin',
         type: 'hotel_booking_created',
         title: 'New hotel booking',
-        message: `${pet.name} has requested a ${nights}-night stay.`,
+        message: `${pet.name} has requested a ${nights}-night stay${branch ? ` at ${branch.name}` : ''}.`,
         actionUrl: '/admin/hotel-bookings',
         relatedPetId: pet.id,
         relatedBookingId: created.id,
+        branchId,
       });
       return created;
     });
@@ -148,7 +171,9 @@ export class HotelBookingsService {
   async undoStatus(actor: Actor, id: string, input: UndoInput): Promise<HotelBookingValue> {
     return (await this.lifecycle.undo(actor, 'hotel', id, input)) as HotelBookingValue;
   }
-  history(actor: Actor, id: string) {
+  async history(actor: Actor, id: string) {
+    // M2.2: the history of another branch's stay does not exist for a scoped staff member (branch_id never changes).
+    if (branchScope(actor)) await this.find(actor, id);
     return this.lifecycle.history(actor, 'hotel', id);
   }
   async cancel(actor: Actor, id: string, ownerNote?: string, expectedRevision?: unknown): Promise<HotelBookingValue> {
@@ -159,6 +184,7 @@ export class HotelBookingsService {
     authorize(actor, 'hotel.care-note.write');
     const existing = await this.deps.bookings.findWithPet(id);
     if (!existing) throw new BusinessError(404, 'Hotel booking not found.');
+    assertInBranchScope(actor, existing.booking.branchId, 'Hotel booking not found.');
     if (!input.note?.trim()) throw new BusinessError(422, 'Care note is required.');
     return this.deps.unitOfWork.run(async ({ bookings, notifications }) => {
       const created = await bookings.createCareNote({
@@ -180,6 +206,7 @@ export class HotelBookingsService {
           actionUrl: '/owner/hotel-booking',
           relatedPetId: existing.booking.petId,
           relatedBookingId: existing.booking.id,
+          branchId: existing.booking.branchId,
         });
       return created;
     });

@@ -6,12 +6,14 @@ import type { SendAuthorization } from './coreAuthorization.js';
 import type { ServiceRuntime } from '@nipopeto/runtime';
 import { currentRequestId, isTransientFailure, reportUnexpected, requestActor, requestFault } from '@nipopeto/runtime';
 import { sessionRevoked } from './sessions.js';
+import { limitedToBranches, type BranchScopeVerifier } from './branchScope.js';
 
 export function createApp(
   db: PrismaClient,
   verify?: (token: string) => Actor,
   authorization?: SendAuthorization,
   runtime?: ServiceRuntime,
+  branchScope?: BranchScopeVerifier,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -56,6 +58,7 @@ export function createApp(
       next(error);
     }
   });
+  router.use(limitedToBranches(branchScope));
   router.post('/send', express.json({ limit: '96kb' }), async (req, res) => {
     const response = await manual.send(
       res.locals.actor,

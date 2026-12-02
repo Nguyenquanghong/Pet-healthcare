@@ -7,6 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . deploy/vm/lib.sh
+. tools/docker/demo-resize.sh
 
 PUBLIC_URL=
 INSTALL_DOCKER=1
@@ -157,7 +158,8 @@ fi
 # ---- 3. build and start -------------------------------------------------------------------------------------------
 compose config --quiet
 echo "== building and starting project $PROJECT (first build takes several minutes)"
-compose up --build -d --wait --wait-timeout 900
+demo_apply_update "$PWD/.vm-private/demo-upstreams-$PROJECT.txt" \
+  || fail "stack update or proxy refresh failed; keep the logs and rerun install with the same arguments."
 
 if [ -n "$TLS" ]; then
   # Let's Encrypt over HTTP-01 (webroot served by the frontend on port 80), then a daily renewal check (certbot only

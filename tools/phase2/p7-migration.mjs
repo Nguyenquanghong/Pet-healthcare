@@ -124,8 +124,10 @@ export async function assertFrozenSource(ctx,snapshot){
 }
 // AQ-10: a fresh target already holds the migration's default room capacities; before
 // the import that seed counts as empty (the import replaces it with the source rows).
-const SEEDED={core:{HotelRoomCapacity:['standard','deluxe','vip']}};
-const onlySeed=(kind,name,rows)=>!!SEEDED[kind]?.[name]&&rows.map(r=>r.room_type).sort().join()===[...SEEDED[kind][name]].sort().join();
+// M1: the same holds for the seeded branch 'main' and its three capacity rows (key: branch_id, room_type).
+const SEEDED={core:{Branch:['main'],HotelRoomCapacity:['main:standard','main:deluxe','main:vip']}};
+const seedKey={Branch:r=>r.id,HotelRoomCapacity:r=>r.branch_id+':'+r.room_type};
+const onlySeed=(kind,name,rows)=>!!SEEDED[kind]?.[name]&&rows.map(seedKey[name]).sort().join()===[...SEEDED[kind][name]].sort().join();
 async function compareComponent(db,kind,expected,{emptyAllowed=false}={}){
   let empty=true,exact=true;const tables={};for(const name of targets[kind]){const actual=await readRows(db,catalogs[kind][name]);empty&&=actual.length===0||onlySeed(kind,name,actual);exact&&=digest(actual)===digest(expected[name]);tables[name]=reportTable(catalogs[kind][name],actual);}
   fail(exact||emptyAllowed&&empty,'TARGET_COLLISION_OR_DRIFT');return {empty,exact,tables};
@@ -142,7 +144,8 @@ async function importMigrationLocked(ctx,snapshot,fault){
     if(journals.length){await compareComponent(tx,kind,expected[kind]);return;}
     // AQ-10: the target migration seeds default room capacities; the source's own rows replace them
     // (rolled back with the transaction if the import fails).
-    if(kind==='core')await tx.$executeRawUnsafe('DELETE FROM runtime.hotel_room_capacity');
+    // M1: then the seeded branch, after the capacity rows that reference it.
+    if(kind==='core'){await tx.$executeRawUnsafe('DELETE FROM runtime.hotel_room_capacity');await tx.$executeRawUnsafe('DELETE FROM runtime.branches');}
     const before=await compareComponent(tx,kind,expected[kind],{emptyAllowed:true});fail(before.empty,'TARGET_NOT_EMPTY');
     if(kind==='core'){for(const [table,prefix]of [['users','users'],['pets','pets']])for(const suffix of ['directory_revision','directory_event'])await tx.$executeRawUnsafe(`ALTER TABLE runtime.${ident(table)} DISABLE TRIGGER ${ident(prefix+'_'+suffix)}`);await tx.$executeRawUnsafe('ALTER TABLE runtime.hotel_bookings DISABLE TRIGGER hotel_room_nights_sync');}
     // P10: imported appointments are history: counted in slot usage, never checked for

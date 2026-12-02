@@ -16,6 +16,8 @@ import { useApiQuery } from '../../services/useApiQuery';
 import type { ListPage } from '../../types/list';
 import type { Pet } from '../../types/pet';
 import { QueryStatus } from '../../components/ui/QueryStatus';
+import { useBranches } from '../../services/useBranches';
+import { MAIN_BRANCH_ID } from '../../types/branch';
 
 export function AppointmentsPage() {
   const intent=useRequestIntent(),sending=useRef(false);
@@ -27,6 +29,8 @@ export function AppointmentsPage() {
   const [date, setDate] = useState(() => addDaysIso(1));
   const [time, setTime] = useState("09:00");
   const [ownerNote, setOwnerNote] = useState("");
+  const { branches } = useBranches();
+  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
   const [selectedCalendarDate, setSelectedCalendarDate] = useState("");
   const [success, setSuccess] = useState(false);
 
@@ -36,7 +40,7 @@ export function AppointmentsPage() {
     if (!petId||sending.current) return;
     sending.current=true;
     try {
-      const input={ petId, type: serviceType, serviceName: selectedService.label, date, time, ownerNote };
+      const input={ petId, type: serviceType, serviceName: selectedService.label, date, time, branchId, ownerNote };
       await createAppointment(input,intent.key(input));intent.complete();
       setOwnerNote("");
       setSuccess(true);
@@ -73,6 +77,7 @@ export function AppointmentsPage() {
           onTimeChange={setTime}
           onOwnerNoteChange={setOwnerNote}
           onSubmit={handleSubmit}
+          branch={{ branches, value: branchId, onChange: setBranchId }}
         />
         <div className="space-y-6">
           <OwnerAppointmentCalendar

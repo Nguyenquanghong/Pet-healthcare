@@ -9,6 +9,8 @@ import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
 import { SlotPicker } from "../../ui/SlotPicker";
+import { BranchSelect } from "../../ui/BranchSelect";
+import type { BranchOption } from "../../../types/branch";
 
 const formatPrice = (value: number) => new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(value);
 
@@ -28,6 +30,7 @@ type SpaBookingFormProps = {
   onTimeChange: (value: string) => void;
   onOwnerNoteChange: (value: string) => void;
   onSubmit: () => void;
+  branch: { branches: BranchOption[]; value: string; onChange: (branchId: string) => void };
 };
 
 export function SpaBookingForm({
@@ -45,6 +48,7 @@ export function SpaBookingForm({
   onTimeChange,
   onOwnerNoteChange,
   onSubmit,
+  branch,
 }: SpaBookingFormProps) {
   const today = todayIso();
 
@@ -69,6 +73,7 @@ export function SpaBookingForm({
 
       <div className="space-y-5">
         <PetLookup label="Thú cưng *" value={petId} onChange={onPetChange} />
+        <BranchSelect id="spa-branch" branches={branch.branches} value={branch.value} onChange={branch.onChange} />
 
         <fieldset>
           <legend className="mb-2 text-sm font-semibold text-slate-800">Gói dịch vụ *</legend>
@@ -101,7 +106,7 @@ export function SpaBookingForm({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Input type="date" min={today} label="Ngày Spa *" value={date} onChange={(event) => onDateChange(event.target.value)} />
-          <SlotPicker label="Khung giờ *" type={serviceType} date={date} value={time} onChange={onTimeChange} />
+          <SlotPicker label="Khung giờ *" type={serviceType} date={date} value={time} onChange={onTimeChange} branchId={branch.value} />
         </div>
 
         <Textarea

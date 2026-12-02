@@ -103,7 +103,7 @@ test('calendar HTTP keeps JSON shape and Core authorization before scoped counts
 
 test('Core/Clinic failure never becomes a successful calendar with zero counts',async()=>{
   let queries=0,coreUnavailable=true;
-  const db={appointment:{groupBy:async()=>{queries++;throw new Error('private-database-address');}}};
+  const db={appointment:{groupBy:async()=>{queries++;throw Object.assign(new Error('private-database-address'),{code:'P1001'});}}};
   const source={request:async()=>{
     if(coreUnavailable)throw new BusinessError(503,'Core directory unavailable. Retry the same request key.');
     return{actor:{...owner,fullName:'Fixture'},pets:[],owners:[]};

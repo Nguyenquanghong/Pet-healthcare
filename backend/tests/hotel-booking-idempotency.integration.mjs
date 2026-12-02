@@ -71,6 +71,18 @@ try {
     request(staffToken, "POST", { ...input, checkIn: "2098-04-02", checkOut: "2098-04-04" }, "", randomUUID()),
   ]);
   assert.deepEqual(acrossActors.map(item => item.status).sort(), [201, 409], "Pet lock serializes different actors");
+  // The owner locks their own users row, then the pet; staff booking for that pet locks the pet, then its insert
+  // takes KEY SHARE on the owner's row (owner_id FK). A FOR UPDATE actor lock made that a deadlock (500); repeat it
+  // so the interleaving comes up.
+  for (let round = 0; round < 40; round++) {
+    const day = new Date(Date.UTC(2097, 0, 1 + 3 * round));
+    const at = offset => new Date(day.getTime() + offset * 86_400_000).toISOString().slice(0, 10);
+    const pairStatuses = (await Promise.all([
+      request(token, "POST", { ...input, checkIn: at(0), checkOut: at(2) }, "", randomUUID()),
+      request(staffToken, "POST", { ...input, checkIn: at(1), checkOut: at(3) }, "", randomUUID()),
+    ])).map(item => item.status).sort();
+    assert.deepEqual(pairStatuses, [201, 409], `Owner and staff racing for one pet: one 201, one 409 (round ${round})`);
+  }
   assert.equal((await request(token, "POST", { ...input, checkIn: "2098-02-05", checkOut: "2098-02-06" }, "", randomUUID())).status, 201);
   const crossPetKey = randomUUID();
   const crossPet = await Promise.all([

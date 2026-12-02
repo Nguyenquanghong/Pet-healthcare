@@ -17,6 +17,8 @@ import { useApiQuery } from '../../services/useApiQuery';
 import type { ListPage } from '../../types/list';
 import type { Pet } from '../../types/pet';
 import { QueryStatus } from '../../components/ui/QueryStatus';
+import { useBranches } from '../../services/useBranches';
+import { MAIN_BRANCH_ID } from '../../types/branch';
 
 export function SpaBookingPage() {
   const intent=useRequestIntent(),sending=useRef(false);
@@ -28,6 +30,8 @@ export function SpaBookingPage() {
   const [date, setDate] = useState(() => addDaysIso(1));
   const [time, setTime] = useState("09:00");
   const [ownerNote, setOwnerNote] = useState("");
+  const { branches } = useBranches();
+  const [branchId, setBranchId] = useState(MAIN_BRANCH_ID);
   const [selectedCalendarDate, setSelectedCalendarDate] = useState("");
   const [success, setSuccess] = useState(false);
   const [formError, setFormError] = useState("");
@@ -43,7 +47,7 @@ export function SpaBookingPage() {
 
     sending.current=true;
     try {
-      const input={ petId, type: serviceType, serviceName: selectedService.label, date, time, ownerNote: ownerNote.trim() || undefined };
+      const input={ petId, type: serviceType, serviceName: selectedService.label, date, time, branchId, ownerNote: ownerNote.trim() || undefined };
       await createAppointment(input,intent.key(input));intent.complete();
       setOwnerNote("");
       setSuccess(true);
@@ -80,6 +84,7 @@ export function SpaBookingPage() {
             onTimeChange={setTime}
             onOwnerNoteChange={setOwnerNote}
             onSubmit={handleSubmit}
+            branch={{ branches, value: branchId, onChange: setBranchId }}
           />
           <div className="space-y-6">
             <OwnerAppointmentCalendar category="spa" selectedDate={selectedCalendarDate} onSelectDate={setSelectedCalendarDate} onClearDate={() => setSelectedCalendarDate("")} />

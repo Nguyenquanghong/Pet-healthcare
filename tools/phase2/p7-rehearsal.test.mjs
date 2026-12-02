@@ -76,7 +76,7 @@ test.after(async()=>{
 });
 
 test('fresh marked source and targets use non-owner roles; original monolith credentials and all legacy model fields are present',async()=>{
-  assert.equal(sourceNames.length,20);// + AQ-10 HotelRoomCapacity, HotelRoomNightassert.equal((await db.legacy.appointment.findMany()).length,10);
+  assert.equal(sourceNames.length,21);// + AQ-10 HotelRoomCapacity, HotelRoomNight; + M1 Branchassert.equal((await db.legacy.appointment.findMany()).length,10);
   assert.ok(status(await request('/api/pets'),200).items.some(p=>p.id===fixture.pet.id));
   for(const kind of ['legacy','core','clinic','notification']){const [role]=await db[kind].$queryRaw`SELECT rolsuper,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname=current_user`;assert.deepEqual(role,{rolsuper:false,rolcreatedb:false,rolcreaterole:false});const owners=await db[kind].$queryRaw`SELECT tableowner FROM pg_tables WHERE schemaname='runtime'`;assert.ok(owners.every(r=>r.tableowner==='p2_bootstrap'));}
 });
@@ -152,9 +152,10 @@ test('opening target preserves old invoice/activation contracts and completes a 
   const email='p7_new_'+ctx.run.slice(0,8)+'@example.test';status(await request('/api/auth/owner/register',{method:'POST',token:null,body:{fullName:'P7 newly registered',email,password:fixture.password,confirmPassword:fixture.password}}),201);
   const login=status(await request('/api/auth/owner/login',{method:'POST',token:null,body:{email,password:fixture.password}}),200);newOwner=login.user.id;tokens.new=login.token;
   newPet=status(await request('/api/pets',{method:'POST',token:tokens.new,body:{name:'P7 new pet',species:'cat'}}),201).pet;
-  const today=new Date(Date.now()+7*3600000).toISOString().slice(0,10);newAppointment=status(await request('/api/appointments',{method:'POST',token:tokens.new,key:randomUUID(),body:{petId:newPet.id,date:today,time:'15:00',type:'general_checkup',serviceName:'P7 fresh visit'}}),201).appointment;
+  // CL-02: an owner books only a slot that has not started; tomorrow 15:00 (UTC+7) whatever hour CI runs (today 15:00 failed after 15:00).
+  const visitDay=new Date(Date.now()+7*3600000+86400000).toISOString().slice(0,10);newAppointment=status(await request('/api/appointments',{method:'POST',token:tokens.new,key:randomUUID(),body:{petId:newPet.id,date:visitDay,time:'15:00',type:'general_checkup',serviceName:'P7 fresh visit'}}),201).appointment;
   for(const state of ['confirmed','checked_in'])newAppointment=status(await request('/api/appointments/'+newAppointment.id+'/status',{method:'PATCH',token:tokens.admin,body:{status:state,expectedRevision:newAppointment.statusRevision}}),200).appointment;
-  status(await request('/api/medical-records',{method:'POST',token:tokens.admin,key:randomUUID(),body:{petId:newPet.id,appointmentId:newAppointment.id,doctorId:fixture.users.doctor.id,title:'P7 new record',visitDate:today,diagnosis:'Synthetic',treatment:'Synthetic'}}),201);
+  status(await request('/api/medical-records',{method:'POST',token:tokens.admin,key:randomUUID(),body:{petId:newPet.id,appointmentId:newAppointment.id,doctorId:fixture.users.doctor.id,title:'P7 new record',visitDate:visitDay,diagnosis:'Synthetic',treatment:'Synthetic'}}),201);
   const issued=await request('/api/invoices',{method:'POST',token:tokens.admin,key:randomUUID(),body:{type:'appointment',relatedId:newAppointment.id,subtotal:450000,taxAmount:0,discountAmount:0}});assert.ok([201,202].includes(issued.status));
   if(issued.status===201)newInvoice=issued.body.invoice;else{await until(async()=>{const r=status(await request('/api/operations/'+issued.body.operationId,{token:tokens.admin}),200);if(r.status==='succeeded'){newInvoice=r.invoice;return true;}return false;},'invoice_committed');}
   await until(async()=>Boolean(await db.clinic.appointmentReservation.findFirst({where:{appointmentId:newAppointment.id,state:'INVOICED'}})),'reservation_finalized');

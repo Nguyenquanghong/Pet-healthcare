@@ -47,3 +47,26 @@ __pycache__/
 .vm-private/
 # VM load project env file (deploy/vm/load/run.sh): holds its database password and JWT keys
 .env.load
+
+# Personal work journals and experiment narratives live outside this repository.
+/phase2-plan/STATUS.md
+/phase2-plan/HANDOFF*.md
+/phase2-plan/POST-H-TASKS.md
+/phase2-plan/RECEIVER-START.md
+/phase2-plan/SOURCES.md
+/phase2-plan/03-delivery-plan.md
+/phase2-plan/meeting-report-*.md
+/phase2-plan/*proposal*.md
+/phase2-plan/*prereg*.md
+/phase2-plan/load-*-plan.md
+/phase2-plan/multi-branch-bugs-and-fixes-*.md
+/phase2-plan/multi-clinic-expansion-spec.md
+/phase2-plan/bridge/*.md
+/phase2-plan/evidence/*.md
+/phase2-plan/cqrs/FINAL-*.md
+/phase2-plan/cqrs/clinic-activity/BENCHMARK-FINAL.md
+/phase2-plan/cqrs/evidence/adr-cqrs-0[1-5].md
+/phase2-plan/cqrs/clinic-activity/evidence/adr-activity-*.md
+/docs/phase2-architecture/11-aq-status-*.md
+/docs/phase2-architecture/12-pattern-tradeoffs-*.md
+/docs/phase2-architecture/13-demo-*.md

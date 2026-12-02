@@ -7,6 +7,8 @@ export type ActivityFilter = {
   previousTo: string;
   groupBy: 'day' | 'month';
   category: 'all' | 'clinic' | 'spa';
+  // M1: one branch; absent counts every branch.
+  branchId?: string;
 };
 export type ActivityGroup = { date: string; type: AppointmentType; status: AppointmentStatus; n: bigint };
 export type ActivityCounts = {

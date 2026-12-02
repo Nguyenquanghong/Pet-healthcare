@@ -10,8 +10,8 @@ import { DataRefreshProvider, useDataRefresh, type DataScope } from './DataRefre
 import { NotificationCountProvider } from './NotificationCountContext';
 
 export type AppSummary = { totals: Record<string, number>; species: Record<string, number>; appointmentStatus: Record<string, number>; hotelStatus: Record<string, number>; notificationCategory: Record<string, number>; unread: number; todayAppointments: number };
-type CreateHotelBookingInput = { petId: string; checkIn: string; checkOut: string; roomType: HotelBooking['roomType']; serviceKeys: HotelBooking['serviceKeys']; ownerNote?: string };
-type CreateAppointmentInput = { petId: string; type: AppointmentType; serviceName: string; date: string; time: string; doctorId?: string; ownerNote?: string };
+type CreateHotelBookingInput = { petId: string; checkIn: string; checkOut: string; roomType: HotelBooking['roomType']; serviceKeys: HotelBooking['serviceKeys']; ownerNote?: string; branchId?: string };
+type CreateAppointmentInput = { petId: string; type: AppointmentType; serviceName: string; date: string; time: string; doctorId?: string; ownerNote?: string; branchId?: string };
 type RescheduleAppointmentInput = { date: string; time: string; ownerNote?: string; expectedRevision?: number };
 // AQ-07: request bodies are the contract's input schemas, not edited copies of the response DTOs.
 type CreateMedicalRecordInput = ApiSchemas['MedicalRecordInput'];

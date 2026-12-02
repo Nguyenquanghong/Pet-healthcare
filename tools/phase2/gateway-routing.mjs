@@ -35,7 +35,7 @@ const CORE_APP='backend/src/composition/coreApp.ts';
 const MAX_DAYS=60;
 const SERVICES=['core','clinic','notification'];
 
-// The places (eleven). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
+// The places (twelve). `id` names a place and is the file it reads, unless `file` says otherwise: stack.mjs holds two gateway templates
 // (the bridge study's direct and core-ingress topologies), so it is two places, `stack.mjs#direct` and `stack.mjs#core-ingress`, with the
 // same `file` and a `template` each; places that share a file must have different templates. `topology` is a key of gatewayTopologies:
 // core-ingress sends every /api path to Core; direct sends each owned prefix straight to its service. `template` picks the nginx text
@@ -45,6 +45,15 @@ const SERVICES=['core','clinic','notification'];
 // parses in its place, none = the `${...}` itself); `targets` turns a proxy_pass argument into a service.
 const PAUSED=String.raw`paused?'if ($request_method !~ ^(GET|HEAD|OPTIONS)$) {return 503 \'{"error":"Migration maintenance; retry later."}\';}':''`;
 const PAUSED_AS=String.raw`if ($request_method !~ ^(GET|HEAD|OPTIONS)$) {return 503 '{"error":"Migration maintenance; retry later."}';}`;
+// Where a topology of packages/contracts gatewayTopologies sends a path: core-ingress, every path to Core; direct, each owned
+// prefix to its owner; a topology that lists `direct` services (clinic-direct), only their prefixes to them and the rest to Core.
+export function expectedService(contracts,topology,path){
+  const t=contracts.gatewayTopologies?.[topology];
+  if(!t)throw new Error('unknown gateway topology '+topology);
+  if(t.ownedRoutesVia==='core')return 'core';
+  const owner=contracts.routeOwner(path);
+  return !t.direct||t.direct.includes(owner)?owner:'core';
+}
 export const ROUTING_PLACES=[
   {id:'frontend/nginx/default.conf.template',kind:'nginx',topology:'core-ingress',port:'8080',targets:[[/^http:\/\/core_api$/,'core']]},
   // The one-VM demo (deploy/vm): same gateway as the compose template; its second server (listen 8333, the medical-image Valet Key
@@ -52,6 +61,9 @@ export const ROUTING_PLACES=[
   {id:'deploy/vm/frontend.conf.template',kind:'nginx',topology:'core-ingress',port:'8080',targets:[[/^http:\/\/core_api$/,'core']]},
   // Its HTTPS variant: the gateway is the TLS server (listen 8443 ssl); port 8080 there only redirects and serves the ACME challenge.
   {id:'deploy/vm/frontend-tls.conf.template',kind:'nginx',topology:'core-ingress',port:'8443',targets:[[/^http:\/\/core_api$/,'core']]},
+  // The load project's A/B variant (deploy/vm/load, run.sh --route clinic-direct; never the demo): Clinic's prefixes go to the
+  // clinic-gateway balancer, every other /api path, Notification's included, to Core.
+  {id:'deploy/vm/load/frontend.clinic-direct.conf.template',kind:'nginx',topology:'clinic-direct',port:'8080',targets:[[/^http:\/\/core_api$/,'core'],[/^http:\/\/clinic_api$/,'clinic']]},
   {id:'deploy/phase2/nginx.split.conf.example',kind:'nginx',topology:'direct',port:'8080',targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^http:\/\/notification$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#direct',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'direct',template:/const directConfig=`([^`]*)`/,outsideProxyPass:3,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''},{expr:'origins.notification'}],targets:[[/^http:\/\/core$/,'core'],[/^http:\/\/clinic$/,'clinic'],[/^\$\{origins\.notification\}$/,'notification']]},
   {id:'benchmarks/phase2/kaggle/stack.mjs#core-ingress',file:'benchmarks/phase2/kaggle/stack.mjs',kind:'nginx',topology:'core-ingress',template:/const coreIngressConfig=`([^`]*)`/,outsideProxyPass:5,port:'${ports.gateway}',interp:[{expr:'ports.gateway'},{expr:'headers',as:''},{expr:'coreGateway',as:''}],targets:[[/^http:\/\/core$/,'core']]},
@@ -70,7 +82,7 @@ export const ROUTING_EXCEPTIONS=[];
 export const PROXY_SWEEP_IGNORE=[
   {file:'tools/phase2/check-architecture-rules.mjs',reason:'the rule and its fixtures'},
   {file:'tools/phase2/gateway-routing.mjs',reason:'the reader and its patterns'},
-  {file:'deploy/vm/clinic-gateway.conf',only:'proxy_pass',reason:'internal Core to Clinic hop of the one-VM demo (CLINIC_SERVICE_URL of api and core-billing, never published): it balances Core calls over the Clinic instances and carries no browser /api traffic'},
+  {file:'deploy/vm/clinic-gateway.conf',only:'proxy_pass',reason:'internal Core to Clinic hop of the one-VM demo (CLINIC_SERVICE_URL of api and core-billing, never published): it balances Core calls over the Clinic instances; it routes nothing itself, so the clinic-direct load variant that sends Clinic prefixes to it is read as its own place'},
   {file:'tools/phase2/billing.test.mjs',only:'fetch(clinicBases[0]+req.url',reason:'a stand-in for the private Core to Clinic billing hop (CLINIC_SERVICE_URL), which carries no /api gateway traffic'},
 ];
 
@@ -557,7 +569,7 @@ export function analyze(contracts,io){
       table=Object.fromEntries(probes.map(p=>[p,'unreadable']));
     }
     tables[place.id]=table;
-    diffs[place.id]=probes.filter(p=>table[p]!==(place.topology==='direct'?contracts.routeOwner(p):'core')).map(p=>({probe:p,actual:table[p],expected:place.topology==='direct'?contracts.routeOwner(p):'core'}));
+    diffs[place.id]=probes.filter(p=>table[p]!==expectedService(contracts,place.topology,p)).map(p=>({probe:p,actual:table[p],expected:expectedService(contracts,place.topology,p)}));
   }
   const placeIds=new Set(io.places.map(p=>p.file??p.id)),ignored=new Set(io.ignore.map(e=>e.file));
   const unlisted=io.sweep().filter(f=>!placeIds.has(f)&&!ignored.has(f)&&PROXY.test(io.read(f)));

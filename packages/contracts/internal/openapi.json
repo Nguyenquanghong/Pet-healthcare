@@ -331,6 +331,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "branchId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,40}$",
+                    "description": "Optional branch (M1). Absent: Core does not read branches and the answer has no branch key."
                   }
                 }
               }
@@ -372,6 +377,15 @@
                         },
                         "fullName": {
                           "type": "string"
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "maxItems": 50,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{2,40}$"
+                          },
+                          "description": "M2.2: present only for a staff member or doctor limited to these branches; absent = the whole chain."
                         }
                       }
                     },
@@ -427,6 +441,27 @@
                           }
                         },
                         "description": "Core public owner DTO; loginEnabled boolean, never password fields"
+                      }
+                    },
+                    "branch": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Present only when the request named branchId; null when no such branch. Core never refuses for a branch: Clinic decides 404/409.",
+                      "required": [
+                        "id",
+                        "name",
+                        "isActive"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "isActive": {
+                          "type": "boolean"
+                        }
                       }
                     }
                   }
@@ -494,6 +529,11 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
+                  },
+                  "branchId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,40}$",
+                    "description": "Optional branch (M1). Absent: Core does not read branches and the answer has no branch key."
                   }
                 }
               }
@@ -535,6 +575,15 @@
                         },
                         "fullName": {
                           "type": "string"
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "maxItems": 50,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{2,40}$"
+                          },
+                          "description": "M2.2: present only for a staff member or doctor limited to these branches; absent = the whole chain."
                         }
                       }
                     },
@@ -590,6 +639,27 @@
                           }
                         },
                         "description": "Core public owner DTO; loginEnabled boolean, never password fields"
+                      }
+                    },
+                    "branch": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "Present only when the request named branchId; null when no such branch. Core never refuses for a branch: Clinic decides 404/409.",
+                      "required": [
+                        "id",
+                        "name",
+                        "isActive"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "isActive": {
+                          "type": "boolean"
+                        }
                       }
                     }
                   }
@@ -1043,6 +1113,11 @@
           "time": {
             "type": "string",
             "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+          },
+          "branchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{2,40}$",
+            "description": "Optional (M1): snapshots stored before multi-branch have none; Core reads it as main."
           }
         }
       },

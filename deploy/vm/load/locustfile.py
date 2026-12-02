@@ -6,6 +6,10 @@ rescue report has its own finder phone. Same task weights, same think time (0.5-
 
 Load shape: LOAD_STAGES users (default 50,100,200,400,800), LOAD_STAGE_SECONDS each (default 180), spawned at
 LOAD_SPAWN_RATE users/s. Every request goes to LOAD_REQUESTS as one CSV row; analyze.py reads it.
+
+Branch scaling: LOAD_BRANCHES=N (default 1) spreads the same users over the branches main, cn2..cnN (run.sh creates
+them): user k books at branch k mod N, with branchId in the body. With 1 the body is exactly the one-branch body
+(no branchId), so the default run stays comparable with every earlier run.
 """
 import csv
 import itertools
@@ -32,6 +36,11 @@ ENV = None
 # With --processes N every worker counts from 0: owners and booking slots are interleaved by worker index so no two
 # workers drive the same owner or book the same slot.
 PROCS = int(os.environ.get('LOAD_GEN_PROCS', '1'))
+BRANCH_COUNT = int(os.environ.get('LOAD_BRANCHES', '1'))
+if not 1 <= BRANCH_COUNT <= 16:
+    raise SystemExit('LOAD_BRANCHES must be 1..16')
+BRANCHES = ['main'] + [f'cn{k}' for k in range(2, BRANCH_COUNT + 1)]
+USER_GROUPS = os.environ.get('LOAD_USER_GROUPS', '0') == '1'
 
 
 def worker():
@@ -99,8 +108,10 @@ class Owner(FastHttpUser):
     connection_timeout = 10.0
 
     def on_start(self):
-        self.fixture = USERS[(next(INDEX) * PROCS + worker()) % len(USERS)]
+        k = next(INDEX) * PROCS + worker()
+        self.fixture = USERS[k % len(USERS)]
         self.auth = {'Authorization': 'Bearer ' + self.fixture['token']}
+        self.branch = {'branchId': BRANCHES[k % BRANCH_COUNT]} if BRANCH_COUNT > 1 else {}
 
     def call(self, method, path, name, expected=200, json_body=None, auth=True):
         headers = dict(self.auth) if auth else {}
@@ -132,9 +143,25 @@ class Owner(FastHttpUser):
     def book(self):
         day, slot = booking_slot()
         self.call('POST', '/api/appointments', 'POST appointment', 201,
-                  {'petId': self.fixture['petId'], 'type': 'general_checkup', 'serviceName': 'Khám định kỳ', 'date': day, 'time': slot})
+                  {'petId': self.fixture['petId'], 'type': 'general_checkup', 'serviceName': 'Khám định kỳ', 'date': day, 'time': slot,
+                   **self.branch})
 
     @task(1)
     def rescue(self):
         self.call('POST', f"/api/public/pets/{self.fixture['qrToken']}/rescue-reports", 'POST rescue report', 201,
                   {'finderPhone': f'0{next(PHONES):09d}', 'location': 'Công viên gần nhà'}, auth=False)
+
+
+# Fault runs (run.sh --fault): LOAD_USER_GROUPS=1 splits the same mix into two independent groups of users, so a user
+# waiting on a stalled clinical request never stops sending the other requests (with one mixed user it would, and the
+# other routes would look protected partly because they got less load). Same task weights inside each group; the group
+# sizes follow the mix (clinical tasks 6 of 14, the others 8 of 14).
+Owner.abstract = USER_GROUPS
+if USER_GROUPS:
+    class ClinicalOwner(Owner):
+        weight = 6
+        tasks = {Owner.appointments: 2, Owner.medical: 2, Owner.book: 2}
+
+    class OtherOwner(Owner):
+        weight = 8
+        tasks = {Owner.pets: 4, Owner.hotel: 1, Owner.invoices: 1, Owner.notifications: 1, Owner.rescue: 1}

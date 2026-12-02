@@ -345,7 +345,7 @@ const step = (inst, group, name, spec, options) => observe(inst, spec, options).
 
 // 1. sweep: every operation of backend/openapi.json, every configuration, without a token and as admin (status only).
 const OPERATIONS = Object.entries(OPENAPI.paths).flatMap(([path, methods]) => Object.keys(methods).filter(m => ['get', 'post', 'put', 'patch', 'delete'].includes(m)).map(m => [m.toUpperCase(), path]));
-assert.equal(OPERATIONS.length, 75, 'backend/openapi.json declares 75 operations');
+assert.equal(OPERATIONS.length, 82, 'backend/openapi.json declares 82 operations (M2.2: + GET /api/branches/staff, PUT /api/branches/staff/{userId}; M1: + GET/POST /api/branches, PATCH /api/branches/{id}; M2.1: + GET /api/appointments/capacity, PATCH /api/appointments/capacity/{resourceGroup})');
 const concrete = path => '/api' + path.replace('{roomType}', 'standard').replace('{token}', 'tok-1').replace(/\{[^}]+\}/g, 'x-1');
 async function sweep(inst) {
   for (const auth of ['none', 'admin']) for (const [method, path] of OPERATIONS) {
@@ -700,16 +700,24 @@ async function saga() {
 }
 
 // ---- run everything, then compare ------------------------------------------------------------------------
-for (const cfg of CONFIGS) {
-  let inst = await boot(cfg);
-  try { await sweep(inst); } finally { await inst.close(); }
-  inst = await boot(cfg);
-  try {
-    await middleware(inst); await accounts(inst); await errors(inst); await health(inst);
-    await directory(inst); await authorizeSend(inst); await billing(inst);
-  } finally { await inst.close(); }
+// Dynamic HTTP timestamps must never drift into the fixed 2030 fixtures' scrub
+// window (notably the tombstone golden). Only this fake-DB HTTP harness is frozen;
+// saga() below installs and restores its own deterministic clock.
+mock.timers.enable({apis: ['Date'], now: Date.parse('2026-12-02T03:00:00Z')});
+try {
+  for (const cfg of CONFIGS) {
+    let inst = await boot(cfg);
+    try { await sweep(inst); } finally { await inst.close(); }
+    inst = await boot(cfg);
+    try {
+      await middleware(inst); await accounts(inst); await errors(inst); await health(inst);
+      await directory(inst); await authorizeSend(inst); await billing(inst);
+    } finally { await inst.close(); }
+  }
+  startup();
+} finally {
+  mock.timers.reset();
 }
-startup();
 await saga();
 
 const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')).stable;
@@ -723,4 +731,4 @@ for (const [group, label] of Object.entries(GROUPS)) test(`${group}: ${label}`, 
   assert.deepEqual(Object.keys(golden).filter(name => name.startsWith(group + ' ') && !(name in observed)), [], 'cases in the golden file that no longer run');
 });
 test('the golden file holds exactly the cases that ran', () => assert.deepEqual(Object.keys(golden).sort(), Object.keys(observed).sort()));
-test('the sweep covers 75 operations in 3 configurations without a token and as admin', () => assert.equal(Object.keys(observed).filter(name => groupOf[name] === 'sweep').length, 75 * 3 * 2));
+test('the sweep covers 82 operations in 3 configurations without a token and as admin', () => assert.equal(Object.keys(observed).filter(name => groupOf[name] === 'sweep').length, 82 * 3 * 2));

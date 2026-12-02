@@ -27,3 +27,26 @@ test("staff read capacities; owners do not", async () => {
   for (const role of ["doctor", "staff", "admin"]) assert.equal((await service.list({ sub: role, role })).length, 1);
   await assert.rejects(service.list({ sub: "o", role: "owner" }), { status: 403 });
 });
+
+// M1 multi-branch: capacities are per branch; no branchId means main (never looked up), an unknown branch is a 404.
+test("M1: capacities of a branch; main is the default and is never looked up; unknown 404, malformed 422", async () => {
+  const seen = [], lookups = [];
+  const service = new HotelCapacityService({
+    list: async branchId => { seen.push(['list', branchId]); return []; },
+    set: async (roomType, capacity, from, branchId) => { seen.push(['set', branchId]); return { roomType, capacity, updatedAt: new Date() }; },
+    branchExists: async id => { lookups.push(id); return id === "cn2"; },
+  });
+  const admin = { sub: "a", role: "admin" };
+  await service.list(admin);
+  await service.list(admin, "cn2");
+  await service.set(admin, "vip", { capacity: 1 });
+  await service.set(admin, "vip", { capacity: 1, branchId: "cn2" });
+  assert.deepEqual(seen, [["list", "main"], ["list", "cn2"], ["set", "main"], ["set", "cn2"]]);
+  assert.deepEqual(lookups, ["cn2", "cn2"]);
+  await assert.rejects(service.list(admin, "nowhere"), { status: 404 });
+  await assert.rejects(service.set(admin, "vip", { capacity: 1, branchId: "Bad_Id" }), { status: 422 });
+  // authorize comes before any branch lookup
+  await assert.rejects(service.list({ sub: "o", role: "owner" }, "nowhere"), { status: 403 });
+  await assert.rejects(service.set({ sub: "s", role: "staff" }, "vip", { capacity: 1, branchId: "nowhere" }), { status: 403 });
+  assert.deepEqual(lookups, ["cn2", "cn2", "nowhere"]);
+});

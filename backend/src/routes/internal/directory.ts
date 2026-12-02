@@ -5,6 +5,7 @@ import type { DirectoryAuthorization, DirectoryDecision } from '../../applicatio
 import { verifyToken } from '../../lib/token.js';
 import { ownerDto, petDto } from '../dto/serialize.js';
 import { acceptsCredential } from '@nipopeto/runtime';
+import { isBranchId } from '@nipopeto/contracts';
 
 function decisionBody(decision: DirectoryDecision) {
   if (decision.status !== 200) return decision;
@@ -14,6 +15,8 @@ function decisionBody(decision: DirectoryDecision) {
     pets: decision.pets.map(p => ({ ...petDto(p), directoryVersion: p.directoryRevision })),
     owners: decision.owners.map(u => ({ ...ownerDto(u), directoryVersion: u.directoryRevision })),
     ...(decision.doctor ? { doctor: decision.doctor } : {}),
+    // M1: the key exists only when the request named a branch, so a request without one answers as before.
+    ...('branch' in decision ? { branch: decision.branch } : {}),
   };
 }
 
@@ -60,7 +63,7 @@ const authorizeHandler = (authorization: DirectoryAuthorization) => async (req: 
     !data ||
     typeof data !== 'object' ||
     Array.isArray(data) ||
-    Object.keys(data).some(k => !['petIds', 'ownerIds', 'doctorId'].includes(k))
+    Object.keys(data).some(k => !['petIds', 'ownerIds', 'doctorId', 'branchId'].includes(k))
   ) {
     res.status(422).json({ error: 'Invalid directory request.' });
     return;
@@ -78,7 +81,9 @@ const authorizeHandler = (authorization: DirectoryAuthorization) => async (req: 
   if (
     !petIds ||
     !ownerIds ||
-    (data.doctorId !== undefined && (typeof data.doctorId !== 'string' || !data.doctorId || data.doctorId.length > 200))
+    (data.doctorId !== undefined &&
+      (typeof data.doctorId !== 'string' || !data.doctorId || data.doctorId.length > 200)) ||
+    (data.branchId !== undefined && !isBranchId(data.branchId))
   ) {
     res.status(422).json({ error: 'Invalid directory IDs.' });
     return;
@@ -88,6 +93,7 @@ const authorizeHandler = (authorization: DirectoryAuthorization) => async (req: 
       petIds,
       ownerIds,
       doctorId: data.doctorId,
+      ...(data.branchId !== undefined ? { branchId: data.branchId } : {}),
     });
     const { status, ...body } = decisionBody(decision);
     res.status(status).json(body);

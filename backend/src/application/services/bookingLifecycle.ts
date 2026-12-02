@@ -1,3 +1,5 @@
+import { DEFAULT_BRANCH_ID } from '@nipopeto/contracts';
+import { assertInBranchScope } from '../../domain/branchScope.js';
 import {
   cancelRule,
   manualTransition,
@@ -53,6 +55,13 @@ async function guard(tx: LifecycleTransaction, guards: readonly LifecycleGuard[]
 }
 export class BookingLifecycleService {
   constructor(private readonly store: BookingLifecycleStore) {}
+  // M2.2: a booking of a branch outside a scoped actor's branches does not exist for them (404).
+  private scoped<T>(actor: Actor, kind: BookingKind, id: string, work: (tx: LifecycleTransaction) => Promise<T>) {
+    return this.store.run(kind, id, async tx => {
+      assertInBranchScope(actor, tx.booking.branchId ?? DEFAULT_BRANCH_ID, 'Không tìm thấy lịch đặt.');
+      return work(tx);
+    });
+  }
   history(actor: Actor, kind: BookingKind, id: string) {
     staff(actor);
     return this.store.history(kind, id);
@@ -60,7 +69,7 @@ export class BookingLifecycleService {
   change(actor: Actor, kind: BookingKind, id: string, input: LifecycleInput) {
     staff(actor);
     note(input.internalNote);
-    return this.store.run(kind, id, async tx => {
+    return this.scoped(actor, kind, id, async tx => {
       revision(tx, input.expectedRevision);
       const from = tx.booking.status,
         to = String(input.status || '');
@@ -89,7 +98,7 @@ export class BookingLifecycleService {
     if (typeof input.reason !== 'string' || !input.reason.trim() || input.reason.length > 500)
       throw new BusinessError(422, 'Nhập lý do hoàn tác (tối đa 500 ký tự).');
     const reason = input.reason.trim();
-    return this.store.run(kind, id, async tx => {
+    return this.scoped(actor, kind, id, async tx => {
       revision(tx, input.expectedRevision);
       const from = tx.booking.status;
       const rule = undoRule(kind, from);
@@ -119,7 +128,7 @@ export class BookingLifecycleService {
   }
   cancel(actor: Actor, kind: BookingKind, id: string, expectedRevision: unknown, ownerNote?: string) {
     note(ownerNote);
-    return this.store.run(kind, id, async tx => {
+    return this.scoped(actor, kind, id, async tx => {
       if (actor.role === 'owner' && tx.booking.ownerId !== actor.sub)
         throw new BusinessError(403, 'Bạn không sở hữu lịch đặt này.');
       revision(tx, expectedRevision);
@@ -133,7 +142,7 @@ export class BookingLifecycleService {
     });
   }
   reschedule(actor: Actor, id: string, expectedRevision: unknown, patch: BookingPatch) {
-    return this.store.run('appointment', id, async tx => {
+    return this.scoped(actor, 'appointment', id, async tx => {
       if (actor.role === 'owner' && tx.booking.ownerId !== actor.sub)
         throw new BusinessError(403, 'Bạn không sở hữu lịch đặt này.');
       revision(tx, expectedRevision);

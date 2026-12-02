@@ -9,6 +9,9 @@ import { useEffect, useMemo, useState } from "react";
 import {Link, useLocation} from 'react-router-dom';
 import { useSession } from '../../store/SessionContext';
 import {readActivityDrilldown} from '../../services/clinicActivity';
+import { useBranches } from "../../services/useBranches";
+import { BranchFilter } from "../../components/ui/BranchSelect";
+import { SlotCapacityPanel } from "./SlotCapacityPanel";
 import {
   Bell,
   CheckCircle2,
@@ -68,6 +71,8 @@ export function AdminAppointmentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [dateFilter, setDateFilter] = useState<string>(drilldown.active ? 'custom' : 'all');
   const [customDate, setCustomDate] = useState(drilldown.date);
+  const [branchFilter, setBranchFilter] = useState("all");
+  const { branches } = useBranches();
   useEffect(()=>{if(drilldown.active){setFilterStatus(drilldown.status);setServiceFilter(drilldown.category);setDateFilter('custom');setCustomDate(drilldown.date);}},[drilldown]);
 
   const [cancelModal, setCancelModal] = useState<Appointment | null>(null);
@@ -100,7 +105,7 @@ export function AdminAppointmentsPage() {
     setTimeout(() => setToastMsg(""), 3500);
   };
 
-  const list = usePagedList<Appointment>("/appointments", { q: searchQuery, status: filterStatus, category: serviceFilter, date: dateFilter === "today" ? todayStr : dateFilter === "custom" ? customDate : undefined }, !drilldown.error, { pollMs: 5000 });
+  const list = usePagedList<Appointment>("/appointments", { q: searchQuery, status: filterStatus, category: serviceFilter, date: dateFilter === "today" ? todayStr : dateFilter === "custom" ? customDate : undefined, branchId: branchFilter }, !drilldown.error, { pollMs: 5000 });
   const appointments = list.items, filteredAppointments = appointments, pets = list.related.pets, owners = list.related.owners;
 
   const handleStatusUpdate = (id: string, status: AppointmentStatus) => {
@@ -171,8 +176,9 @@ export function AdminAppointmentsPage() {
       {drilldown.error && <p role="alert" className="my-3 rounded border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{drilldown.error}</p>}
       <Pagination {...list} />
       <div className="mb-4 flex justify-end">
-        <AdminCreateButton kind="appointment" onCreated={() => { setFilterStatus("all"); setServiceFilter("all"); setSearchQuery(""); setDateFilter("all"); }} />
+        <AdminCreateButton kind="appointment" onCreated={() => { setFilterStatus("all"); setServiceFilter("all"); setBranchFilter("all"); setSearchQuery(""); setDateFilter("all"); }} />
       </div>
+      <SlotCapacityPanel branches={branches} />
       {actionError && <p role="alert" className="fixed right-4 top-20 z-[100] max-w-md rounded-xl border border-rose-300 bg-white p-4 text-rose-700 shadow-lg">{actionError}</p>}
       {statusDialog && <BookingStatusDialog kind="appointment" selection={statusDialog} onClose={() => setStatusDialog(null)} onSaved={() => toast("Đã lưu thao tác và lịch sử.")} />}
       {toastMsg && (
@@ -260,6 +266,7 @@ export function AdminAppointmentsPage() {
               {item.label}
             </button>
           ))}
+          <div className="ml-auto"><BranchFilter id="appointment-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} /></div>
         </div>
 
         {/* Status Tabs */}

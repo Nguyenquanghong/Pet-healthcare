@@ -40,7 +40,13 @@ export const appointmentRoutes = (useCases: UseCases): ClinicRoute[] => [
       res.json(
         await read(
           useCases.appointmentReads,
-          reader => reader.calendar(res.locals.actor, { month: req.query.month, category: req.query.category }),
+          async reader =>
+            reader.calendar(res.locals.actor, {
+              month: req.query.month,
+              category: req.query.category,
+              branchId: req.query.branchId,
+              branches: await res.locals.directory.branchScope(),
+            }),
           res,
         ),
       ),
@@ -49,15 +55,44 @@ export const appointmentRoutes = (useCases: UseCases): ClinicRoute[] => [
     method: 'get',
     path: '/appointments/availability',
     resource: 'none',
+    branch: 'query',
     handler: async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.json(await appointment(useCases, res).availability(res.locals.actor, req.query));
     },
   },
+  // M2.1: places per exam/Spa slot of a branch (main when none is named).
+  {
+    method: 'get',
+    path: '/appointments/capacity',
+    resource: 'none',
+    permission: 'booking.manage',
+    branch: 'query',
+    handler: async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(await appointment(useCases, res).capacities(res.locals.actor, req.query));
+    },
+  },
+  {
+    method: 'patch',
+    path: '/appointments/capacity/:resourceGroup',
+    resource: 'none',
+    permission: 'appointment.capacity.manage',
+    branch: 'body',
+    handler: async (req, res) =>
+      res.json(
+        await appointment(useCases, res).setCapacity(
+          res.locals.actor,
+          String(req.params.resourceGroup),
+          req.body ?? {},
+        ),
+      ),
+  },
   {
     method: 'post',
     path: '/appointments',
     resource: 'none',
+    branch: 'body',
     handler: async (req, res) => {
       const result = await useCases.createOnce(
         res.locals.actor.sub,

@@ -29,6 +29,9 @@ class PrismaHotelBookingRepository implements HotelBookingRepository {
   findPet(id: string) {
     return this.client.pet.findUnique({ where: { id }, select: { id: true, ownerId: true, name: true } });
   }
+  findBranch(id: string) {
+    return this.client.branch.findUnique({ where: { id }, select: { id: true, name: true, isActive: true } });
+  }
   async findWithPet(id: string) {
     const booking = await this.client.hotelBooking.findUnique({
       where: { id },
@@ -36,11 +39,15 @@ class PrismaHotelBookingRepository implements HotelBookingRepository {
     });
     return booking ? { booking, petName: booking.pet.name } : null;
   }
+  // FOR NO KEY UPDATE, not FOR UPDATE: two bookings for one actor or one pet still wait for each other, but the
+  // KEY SHARE that a booking's owner_id/pet_id foreign keys take is not blocked. With FOR UPDATE, staff booking for
+  // a pet (pet locked, then the insert's KEY SHARE on the owner) and that owner booking it (owner locked, then the
+  // pet) deadlocked.
   async lockPet(id: string) {
-    await this.client.$queryRaw`SELECT id FROM pets WHERE id = ${id} FOR UPDATE`;
+    await this.client.$queryRaw`SELECT id FROM pets WHERE id = ${id} FOR NO KEY UPDATE`;
   }
   async lockActor(id: string) {
-    await this.client.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR UPDATE`;
+    await this.client.$queryRaw`SELECT id FROM users WHERE id = ${id} FOR NO KEY UPDATE`;
   }
   findRequest(actorId: string, key: string) {
     return this.client.hotelBookingRequest.findUnique({

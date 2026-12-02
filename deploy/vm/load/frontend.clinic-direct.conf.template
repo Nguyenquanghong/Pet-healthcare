@@ -1,0 +1,116 @@
+# Load project only (pet-load, run.sh --route clinic-direct; mounted by deploy/vm/load/docker-compose.clinic-direct.yml),
+# never the demo. The same gateway as deploy/vm/frontend.conf.template, except that Clinic's prefixes (packages/contracts
+# gatewayRoutes, topology clinic-direct) go straight to the clinic-gateway balancer instead of through Core's serviceProxy.
+# The A/B question: does taking the Core hop out of the clinical path let more Clinic instances serve more load? Only
+# that hop changes: the balancer, its retry rules and the Clinic instances are the same on both routes.
+# Notification's prefix still goes to Core, which signs the inbox branch-scope proof (NOTIF-BRANCH-SCOPE).
+# Not the same as the Core route, and why the demo keeps Core (ADR-P08A, ADR-P16):
+#  - no gateway circuit breaker or 502 for a non-JSON body in front of Clinic; a slow Clinic answers 504 after 6 s here
+#    (Core's proxy: 503 after 6 s);
+#  - Core's account check, limiter and timeout no longer run before Clinic; Clinic's own (JWT, Core directory, limits)
+#    still do, so an account Core has removed is refused by Clinic, possibly with another status (401/403);
+#  - the client sends headers straight to Clinic (Core forwarded only Authorization and Idempotency-Key).
+upstream blob_s3 {
+    zone blob_s3 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server blob:8333 resolve;
+}
+
+# The internal Clinic balancer (deploy/vm/clinic-gateway.conf), the hop Core's serviceProxy uses as well.
+upstream clinic_api {
+    zone clinic_api 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server clinic-gateway:5101 resolve;
+    keepalive 32;
+    keepalive_timeout 4s;
+}
+
+upstream core_api {
+    zone core_api 64k;
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    server api:${API_PORT} resolve;
+    keepalive 32;
+    # Below Core's keepAliveTimeout (5 s), so nginx never reuses a connection Core is closing.
+    keepalive_timeout 4s;
+}
+
+server {
+    listen 8080;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    server_tokens off;
+
+    # Same paths the split gateway hides (deploy/phase2/nginx.split.conf.example); never the SPA fallback.
+    location ~ ^/(internal|metrics|health) { return 404; }
+
+    # Clinic's prefixes, as nginx.split.conf.example writes them. Client address as on the Core route: X-Forwarded-For is
+    # this server's view of the client, and Clinic trusts the balancer in front of it (TRUST_PROXY_CIDRS).
+    location ~ ^/api/(appointments|medical-records|dashboard/clinic)(/|$) {
+        client_max_body_size 8m;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://clinic_api;
+        # One attempt here; the balancer behind retries a refused connection as it does for Core.
+        proxy_next_upstream off;
+        proxy_connect_timeout 2s;
+        # Core's serviceProxy gives Clinic 6 s.
+        proxy_read_timeout 6s;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Forwarded "";
+    }
+
+    location /api/ {
+        # Medical images are base64 JSON, up to 5 MB of file (about 7 MB); Core and Clinic accept 8 MB.
+        client_max_body_size 8m;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://core_api;
+        # One attempt: with two Core instances nginx would otherwise replay a PUT or DELETE on the other one after an
+        # error or timeout (POST and PATCH are never replayed). Clients retry with their Idempotency-Key instead.
+        proxy_next_upstream off;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Forwarded "";
+    }
+
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
+    }
+}
+
+# Medical-image endpoint (Valet Key), a separate server so the /api gateway above stays Core-only
+# (rule gateway-routes-single-source). Clinic signs GET URLs for BLOB_PUBLIC_ENDPOINT = http://<host>:<this port>.
+# SigV4 covers the Host header, so it is passed through unchanged. Read only, and only by query-string signature:
+# an Authorization header is dropped, so the bucket never sees a header-signed request from outside.
+server {
+    listen 8333;
+    server_name _;
+    server_tokens off;
+
+    location ^~ /medical-images/ {
+        limit_except GET { deny all; }
+        proxy_pass http://blob_s3;
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Host "";
+        add_header Cache-Control "private, max-age=60";
+    }
+
+    location / { return 404; }
+}

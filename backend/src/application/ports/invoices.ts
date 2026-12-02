@@ -5,6 +5,7 @@ export type { InvoiceLine };
 
 export type InvoiceValue = {
   id: string;
+  branchId: string;
   invoiceCode: string;
   type: string;
   ownerId: string;
@@ -56,9 +57,12 @@ export type InvoiceSource = {
   description: string;
   amount?: number;
   serviceType?: string;
+  // M1: the branch of the source (hotel booking or legacy appointment); the invoice keeps it.
+  branchId?: string;
 };
 export type InvoiceCreateData = {
   type: InvoiceType;
+  branchId: string;
   ownerId: string;
   petId: string;
   appointmentId: string | null;
@@ -77,6 +81,8 @@ export type InvoiceNotice = {
   title: string;
   message: string;
   actionUrl: string;
+  // M2.3: the branch of the invoice's source; the outbox sends it only when it is not main.
+  branchId?: string;
 };
 export interface InvoiceIssuance {
   source(type: InvoiceType, id: string): Promise<InvoiceSource | null>;

@@ -23,7 +23,7 @@ export function createListsRouter(service: ListsService) {
     res.json(listResultDto('dailyCareNotes', await service.load('dailyCareNotes', req.auth!, req.query), req.auth!)),
   );
   router.get('/invoices/summary', requireAuth, async (req, res) =>
-    res.json(await service.billingFigures(req.auth!, req.query.month)),
+    res.json(await service.billingFigures(req.auth!, req.query.month, req.query.branchId)),
   );
   router.get('/invoices', requireAuth, async (req, res) =>
     res.json(listResultDto('invoices', await service.load('invoices', req.auth!, req.query), req.auth!)),

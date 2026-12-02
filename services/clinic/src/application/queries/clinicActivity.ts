@@ -7,6 +7,7 @@ import type {
   ActivityGroup,
 } from '../ports/clinicActivityQueries.js';
 import { BusinessError } from '../../domain/error.js';
+import { isBranchId } from '@nipopeto/contracts';
 import { calendarDate } from '../../domain/validation.js';
 
 export const activityDayMs = 86_400_000;
@@ -15,7 +16,8 @@ const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const invalid = () => new BusinessError(422, 'Invalid activity period or filters.');
 
 export function parseActivityFilter(raw: Record<string, unknown>): ActivityFilter {
-  if (Object.keys(raw).some(k => !['from', 'to', 'groupBy', 'category'].includes(k))) throw invalid();
+  if (Object.keys(raw).some(k => !['from', 'to', 'groupBy', 'category', 'branchId'].includes(k))) throw invalid();
+  if (raw.branchId !== undefined && !isBranchId(raw.branchId)) throw invalid();
   const date = (v: unknown) => {
     if (typeof v !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(v)) throw invalid();
     return calendarDate(v, 'Activity date').getTime();
@@ -31,7 +33,8 @@ export function parseActivityFilter(raw: Record<string, unknown>): ActivityFilte
   const previousFrom = iso(from - days * activityDayMs),
     previousTo = iso(from - activityDayMs);
   date(previousFrom); // The adjacent period must also fit the supported calendar.
-  return { from: iso(from), to: iso(to), previousFrom, previousTo, groupBy, category };
+  const branch = raw.branchId === undefined ? {} : { branchId: raw.branchId as string };
+  return { from: iso(from), to: iso(to), previousFrom, previousTo, groupBy, category, ...branch };
 }
 
 type BigCounts = Record<AppointmentStatus, bigint>;

@@ -28,6 +28,8 @@ import { bookingStatusLabels, eatingStatusLabels, labelOf, moodLabels } from "..
 import { compareBookingStatus } from "../../utils/bookingOrder";
 import { AdminCreateButton } from "./AdminCreateDialog";
 import { HotelCapacityPanel } from "./HotelCapacityPanel";
+import { branchName, useBranches } from "../../services/useBranches";
+import { BranchBadge, BranchFilter } from "../../components/ui/BranchSelect";
 
 const STATUS_COLORS: Record<string, string> = {
   pending: "bg-amber-50 text-amber-700 border-amber-200",
@@ -45,6 +47,11 @@ export function AdminHotelBookingsPage() {
 
   const [tab, setTab] = useState<TabKey>("all");
   const [roomTypeFilter, setRoomTypeFilter] = useState("all");
+  const [branchFilter, setBranchFilter] = useState("all");
+  // Guardrail 7: the branch list loads only once the capacity panel or the branch filter is used.
+  const [branchesWanted, setBranchesWanted] = useState(false);
+  const { branches } = useBranches({ enabled: branchesWanted });
+  const wantBranches = () => setBranchesWanted(true);
   const [searchQuery, setSearchQuery] = useState("");
 
   // Modals
@@ -99,7 +106,7 @@ export function AdminHotelBookingsPage() {
     });
   };
 
-  const list = usePagedList<HotelBooking>("/hotel-bookings", { q: searchQuery, status: tab, roomType: roomTypeFilter }, true, { pollMs: 5000 });
+  const list = usePagedList<HotelBooking>("/hotel-bookings", { q: searchQuery, status: tab, roomType: roomTypeFilter, branchId: branchFilter }, true, { pollMs: 5000 });
   const hotelBookings = list.items, filteredBookings = hotelBookings, pets = list.related.pets, owners = list.related.owners;
   const invoices = list.related.invoices, invoiceLoadError = list.error;
   const careList = usePagedList<DailyCareNote>("/hotel-care-notes", { bookingId: careHistoryModal?.id }, Boolean(careHistoryModal));
@@ -119,9 +126,9 @@ export function AdminHotelBookingsPage() {
     <AdminLayout title="Quản lý Hotel Bookings">
       <Pagination {...list} />
       <div className="mb-4 flex justify-end">
-        <AdminCreateButton kind="hotel" onCreated={() => { setTab("all"); setRoomTypeFilter("all"); setSearchQuery(""); }} />
+        <AdminCreateButton kind="hotel" onCreated={() => { setTab("all"); setRoomTypeFilter("all"); setBranchFilter("all"); setSearchQuery(""); }} />
       </div>
-      <HotelCapacityPanel />
+      <HotelCapacityPanel branches={branches} onOpen={wantBranches} />
       {actionError && <p role="alert" className="fixed right-4 top-20 z-[100] max-w-md rounded-xl border border-rose-300 bg-white p-4 text-rose-700 shadow-lg">{actionError}</p>}
       {invoiceLoadError && <p role="alert" className="mb-4 text-sm text-rose-700">{invoiceLoadError} Không thể xác định điều kiện check-out.</p>}
       {statusDialog && <BookingStatusDialog kind="hotel" selection={statusDialog} onClose={() => setStatusDialog(null)} onSaved={() => toast("Đã lưu thao tác và lịch sử.")} />}
@@ -154,6 +161,8 @@ export function AdminHotelBookingsPage() {
             )}
           </div>
 
+          <div className="flex flex-wrap items-center gap-4">
+          <BranchFilter id="hotel-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} onActivate={wantBranches} />
           <div className="flex items-center gap-2">
             <label className="text-xs font-bold text-slate-500 uppercase">Loại phòng:</label>
             <select
@@ -166,6 +175,7 @@ export function AdminHotelBookingsPage() {
               <option value="deluxe">Deluxe</option>
               <option value="vip">VIP</option>
             </select>
+          </div>
           </div>
         </div>
 
@@ -213,6 +223,7 @@ export function AdminHotelBookingsPage() {
                     <p className="text-xs text-slate-500 mt-0.5">
                       Chủ nuôi: <strong>{owner?.fullName}</strong> ({owner?.phone})
                     </p>
+                    <BranchBadge name={branchName(branches, b.branchId)} />
                   </div>
                   <span
                     className={`rounded-lg border px-2.5 py-1 text-xs font-bold ${

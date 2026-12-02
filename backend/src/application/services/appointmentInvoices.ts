@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BillingSourceSnapshot, Envelope } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, type BillingSourceSnapshot, type Envelope } from '@nipopeto/contracts';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
+import { assertInBranchScope, branchScope, branchScoped } from '../../domain/branchScope.js';
 import { charges, fees, type Fees } from '../../domain/billing/charges.js';
 import { isPending, terminalState } from '../../domain/billing/operation.js';
 import type { BillingOperationRecord, BillingOperationStore, BillingRemote } from '../ports/appointmentBilling.js';
@@ -12,9 +13,13 @@ export class AppointmentInvoices {
     private readonly store: BillingOperationStore,
     private readonly remote: BillingRemote,
   ) {}
-  async actor(actor: Actor) {
-    const role = await this.store.actorRole(actor.sub);
-    if (role === null || role !== actor.role) throw new BusinessError(403, 'Current actor role is required.');
+  // The current account, not the token or the operation row: a role change or (M2.2) a new branch assignment
+  // applies to the next attempt and to every retry of a pending operation.
+  async actor(actor: Actor): Promise<Actor> {
+    const current = await this.store.currentActor(actor.sub);
+    if (current === null || current.role !== actor.role)
+      throw new BusinessError(403, 'Current actor role is required.');
+    return { sub: actor.sub, role: actor.role, ...(branchScoped(current) ? { branchIds: current.branchIds } : {}) };
   }
   async begin(actor: Actor, input: Record<string, unknown>, key: unknown, self = false) {
     await this.actor(actor);
@@ -79,6 +84,7 @@ export class AppointmentInvoices {
               ownerId: snapshot.ownerId,
               petId: snapshot.petId,
               appointmentId: op.appointmentId,
+              branchId: snapshot.branchId ?? DEFAULT_BRANCH_ID,
               sourceSnapshot: snapshot,
               items,
             });
@@ -90,6 +96,7 @@ export class AppointmentInvoices {
               title: 'Yêu cầu thanh toán',
               message: `Hóa đơn ${invoice.invoiceCode}: ${c.totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
               actionUrl: '/owner/billing',
+              branchId: snapshot.branchId,
             });
           }
         }
@@ -126,8 +133,11 @@ export class AppointmentInvoices {
     let op = await this.read(id);
     if (!isPending(op.state)) return op;
     try {
-      const actor: Actor = { sub: op.actorId, role: op.actorRole as Actor['role'] };
-      await this.actor(actor);
+      const actor = await this.actor({ sub: op.actorId, role: op.actorRole as Actor['role'] });
+      // M2.2: a staff member limited to some branches bills only appointments of those branches (404, as for a
+      // source they cannot see). Checked before the reservation and again on the reserved snapshot, every attempt.
+      const inScope = (source: BillingSourceSnapshot) =>
+        assertInBranchScope(actor, source.branchId ?? DEFAULT_BRANCH_ID, 'Billing source not found.');
       if (op.operationType === 'invoice.checkout') {
         const old = await this.store.invoiceForAppointment(op.appointmentId);
         if (old) {
@@ -138,13 +148,19 @@ export class AppointmentInvoices {
           return this.terminal(id, 'commit', s);
         }
       }
-      if (op.expectedRevision === null) {
+      // A scoped actor's source is read even when the request named a revision, so an appointment of another branch
+      // is refused before Clinic reserves it (a reservation would block that branch's own staff until released).
+      if (op.expectedRevision === null || branchScope(actor)) {
         const source = await this.remote.source(op.appointmentId, actor);
-        await this.store.setExpectedRevision(id, source.revision);
-        op = await this.read(id);
-        if (!isPending(op.state)) return op;
+        inScope(source);
+        if (op.expectedRevision === null) {
+          await this.store.setExpectedRevision(id, source.revision);
+          op = await this.read(id);
+          if (!isPending(op.state)) return op;
+        }
       }
       const snapshot = await this.remote.prepare(op, actor);
+      inScope(snapshot);
       const { pet, owner } = await this.store.ownerFacts(snapshot);
       if (
         !pet ||
@@ -163,9 +179,12 @@ export class AppointmentInvoices {
       return this.read(id);
     }
   }
-  async result(op: BillingOperationRecord) {
+  // `actor` is the caller's current account (actor()): polling or replaying an operation after the caller's branches
+  // changed does not show an invoice of a branch they no longer work at (M2.2).
+  async result(op: BillingOperationRecord, actor?: Actor) {
     if (op.state === 'COMMITTED') {
       const invoice = await this.store.invoiceWithItems(op.invoiceId!);
+      if (actor) assertInBranchScope(actor, invoice.branchId ?? DEFAULT_BRANCH_ID, 'Operation not found.');
       return {
         operationId: op.id,
         status: 'succeeded' as const,

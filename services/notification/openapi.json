@@ -120,6 +120,16 @@
                 "promo"
               ]
             }
+          },
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "M2.3 multi-branch: omitted, empty or all lists every branch (counts follow the filter). main matches rows of the main branch and rows without a branch (written before M2.3, or chain-wide); any other slug matches that branch only. The unread-count badge stays chain-wide."
           }
         ]
       }
@@ -572,6 +582,11 @@
           "sentByStaffId": {
             "type": "string",
             "nullable": true
+          },
+          "branchId": {
+            "type": "string",
+            "nullable": true,
+            "description": "M2.3: set only for a branch other than main; null = main or chain-wide."
           },
           "createdAt": {
             "type": "string",

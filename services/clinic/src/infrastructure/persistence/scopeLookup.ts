@@ -7,6 +7,10 @@ export class PrismaScopeLookup implements ScopeLookup {
     const row = await this.db.appointment.findUnique({ where: { id } });
     return row ? row.petId : null;
   }
+  async branchOfAppointment(id: string) {
+    const row = await this.db.appointment.findUnique({ where: { id }, select: { branchId: true } });
+    return row ? row.branchId : null;
+  }
   async petOfMedicalRecord(id: string) {
     const row = await this.db.medicalRecord.findUnique({ where: { id } });
     return row ? row.petId : null;

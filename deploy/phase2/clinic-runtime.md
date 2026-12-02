@@ -1,102 +1,69 @@
-# P3 Clinic trên stack thử riêng
+# Clinic: chạy và kiểm transaction, directory, ảnh y tế
 
-**Cấu hình runtime đích hiện tại ở [P6 auth/resilience](resilience-runtime.md).**
-Các credential/env P2–P5 bên dưới là compatibility proof lịch sử; không dùng
-chúng để deploy target. `phase2:verify` hiện gồm P1–P6 và E2E thật, cần Redis
-và Nginx; trên Windows chạy `npm run phase2:prepare:nginx` trước.
+Clinic sở hữu appointment khám/Spa, medical record/image, billing reservation, lịch sử trạng thái và directory projection cho tìm kiếm. Core là gateway và nguồn xác minh tài khoản/pet; Clinic không dùng SQL/client để đọc DB Core. [Kiến trúc Clinic](../../docs/phase2-architecture/03-c4-components-clinic.md) mô tả các port/adapter.
 
-P3 đã có runtime đọc/ghi thật, không chỉ health/proof. Cấu hình tách Clinic là
-opt-in; chưa đổi `.env`, Compose/Nginx hoặc traffic đang sử dụng.
+## Chuẩn bị và chạy suite
 
-## Tái hiện kết quả
-
-Từ repo root, Docker Desktop đang chạy:
+Làm bước chuẩn bị trong [runbook thử](README.md): Node 24, Docker với bốn container thử, shared package và service đã build. Suite tạo RSA/credential/ports/fixture của riêng nó; không cần chép secret của deployment.
 
 ```powershell
+npm run phase2:build
 npm run phase2:up
-npm run phase2:verify
-npm test
-npm run phase2:test:notification-ui
-docker compose -f deploy/phase2/compose.test.yml stop
+npm run phase2:test:clinic
+# Các ca branch scope chạy trong bộ kiểm kiến trúc:
+npm run arch:check
 ```
 
-`phase2:verify` build trước rồi chạy tuần tự contracts/boundaries/writer audit,
-P1, Notification P2, Clinic P3 và billing P4. Riêng P3: `npm run phase2:test:clinic`.
-Guard kiểm project/container/port, database/role/marker trước khi deploy migration.
-Core dùng `p2_core_test/core_runtime_test`, Clinic dùng
-`p2_clinic_test/p1_proof`, Notification dùng `p2_notification_test/p1_proof`.
-Không gọi seed/reset, không xóa dữ liệu/volume; UUID fixture được giữ lại.
-
-Suite P3 tự cấp cặp RSA thử, chọn ports trống, chạy hai process Clinic build,
-Core HTTP và worker Clinic/Notification. Đóng đúng process/queue trống đã tạo.
-UI tests dùng frontend build và intercept mọi API; không phải full real UI E2E.
+Wrapper kiểm đúng project, endpoint, database/role/marker trước migrate/SQL. Clinic suite chạy nhiều process Clinic cùng DB, Core HTTP và worker thật. Mỗi lượt dùng UUID mới, giữ dữ liệu/volume và queue lỗi. Unit hoặc UI intercept không thay thế kiểm PostgreSQL/broker thật.
 
 ## Cấu hình runtime
 
-| Runtime             | Biến bắt buộc cho cấu hình tách service                                                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core API            | Core `DATABASE_URL`; `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`, `JWT_ISSUER`, `JWT_AUDIENCE`; `CLINIC_SERVICE_URL` là origin; `CLINIC_SERVICE_TOKEN` 32–512 ký tự |
-| Clinic API          | Clinic `DATABASE_URL`; chỉ `JWT_PUBLIC_KEY`, `JWT_ISSUER`, `JWT_AUDIENCE`; `CORE_SERVICE_URL`, cùng `CLINIC_SERVICE_TOKEN`; `PORT`                          |
-| Core runtime relay  | Core `DATABASE_URL`, `BROKER_URL`, `BROKER_PREFIX`; `npm run worker:notifications -w backend` hiện publish cả directory và Notification events              |
-| Clinic worker       | Clinic `DATABASE_URL`, `BROKER_URL`, `BROKER_PREFIX`, `CORE_SERVICE_URL`, `CLINIC_SERVICE_TOKEN`; `npm run worker:built -w @nipopeto/clinic`                |
-| Notification worker | Notification `DATABASE_URL`, cùng broker/prefix; `npm run worker:built -w @nipopeto/notification`                                                           |
+Dùng bộ credential theo từng quyền trong [runtime/resilience](resilience-runtime.md), bật PHASE2_RUNTIME_REQUIRED=1. Core giữ JWT private/public key; Clinic chỉ giữ public key, issuer/audience/kid.
 
-Worker Clinic thiếu Core source sẽ từ chối khởi động. `CLINIC_PROOF_ONLY=1`
-chỉ dành cho P1/P2 transport proofs: không hydrate đủ các trường search.
-Không dùng cờ này cho runtime P3. API thiếu auth/source trả 503 cho nghiệp vụ;
-health chỉ xác nhận process/schema khả dụng. Clinic không giữ signing key.
+| Process | Cấu hình |
+| --- | --- |
+| Core API | DATABASE_URL Core, cấu hình ký JWT, CLINIC_SERVICE_URL, CLINIC_BILLING_TOKEN và token nội bộ theo scope |
+| Clinic API | DATABASE_URL Clinic, JWT verifier-only, CORE_SERVICE_URL, CORE_DIRECTORY_TOKEN, CORE_BILLING_EVIDENCE_TOKEN, CLINIC_BILLING_TOKEN, PORT |
+| Core outbox relay | DB Core, BROKER_URL/BROKER_PREFIX; `npm run worker:notifications -w backend` |
+| Clinic worker | DB Clinic, broker/prefix, CORE_SERVICE_URL/CORE_DIRECTORY_TOKEN; `npm run worker:built -w @nipopeto/clinic` |
+| Notification worker | DB Notification, broker/prefix; `npm run worker:built -w @nipopeto/notification` |
 
-Core gateway chuyển `/api/appointments/**`, `/api/medical-records/**` sang
-Clinic khi có URL cấu hình; lỗi downstream trả 503, không đọc/ghi bản clinical cũ
-ở Core. `/api/bootstrap` dùng adapter: Core chỉ đọc phần Core, lấy clinical
-region/count/related từ private Clinic bootstrap. Session giữ clinical arrays
-rỗng như baseline, dashboard lấy các vùng nhỏ theo contract cũ. Private routes
-yêu cầu service credential và actor JWT; không proxy `/internal` ra public edge.
+API và worker cần env của đúng process, không dùng chung connection string. Worker Clinic cần Core directory source; CLINIC_PROOF_ONLY=1 chỉ dùng cho transport fixture, không dùng cho deployment.
 
-## Directory và quyền
+Để chạy API đã build sau khi áp migration bằng quy trình deploy:
 
-Core User/Pet có `directory_revision`, tăng và ghi outbox bằng trigger trong
-cùng transaction với mọi writer. Export keyset cung cấp id/version và các trường
-search cần thiết, không password/salt/medical notes. Đăng ký durable Clinic queue
-**trước** export. `backfill(db, sync)` tại `services/clinic/src/infrastructure/messaging/backfill.ts` import
-theo từng page với stable inbox IDs; event catch-up từ Core relay bảo vệ cập nhật
-xen giữa snapshot. Chỉ API nội bộ HTTP đọc Core; không có SQL/client chéo service.
+```powershell
+npm run start:built -w @nipopeto/clinic
+```
 
-Wire directory events giữ displayName/phone/breed ngắn và tổng payload <=32KiB.
-Worker hydrate full name, breed, phone, email, microchip từ Core trước transaction
-inbox để giữ joined search cả tên dài. Nếu nguồn đã xóa/đổi kind, exact export
-trả durable tombstone. Inbox + projection update atomic; version cũ không ghi đè
-hoặc làm sống lại tombstone. Core outage có thể đưa hydration vào retry/DLQ;
-sau hồi phục phải replay event ID theo cơ chế P1 và kiểm catch-up trước cutover.
+Core chuyển request Clinic sang service khi đã cấu hình URL; downstream lỗi không fallback sang writer clinical legacy. Private directory/billing/bootstrap yêu cầu credential và actor khi endpoint cần actor; ingress public không mở /internal.
 
-Projection lag có thể làm kết quả **search** tạm cũ. Quyền và DTO `related` luôn
-tra nguồn Core theo request; outage trả 503, không coi projection là quyền.
-Core owner/pet DTO có `directoryVersion` của nguồn để theo dõi catch-up; UI chờ
-projection đạt version sau write thuộc P5, chưa triển khai trong P3.
-Owner IDs/quan hệ pet-owner là bất biến qua API baseline; chưa có transfer/delete
-pet API. Nếu thêm chuyển chủ sau này phải thiết kế lại owner snapshot/filter
-và migration trước khi bật tính năng. Ảnh có ownerId snapshot cục bộ, mọi page
-trả ảnh vẫn xác minh pet/owner qua Core.
+## Directory, scope và đường đọc
 
-## Transaction, retry và P4
+Core tăng directory_revision và ghi outbox cùng transaction với thay đổi User/Pet. Queue Clinic được khai trước export/backfill. [backfill.ts](../../services/clinic/src/infrastructure/messaging/backfill.ts) nhập theo page với stable inbox ID; worker hydrate dữ liệu tìm kiếm đầy đủ qua HTTP Core trước transaction inbox. Tombstone/sourceVersion ngăn event cũ làm sống lại dữ liệu đã xóa. Event wire chỉ mang trường cho phép, không password/token/medical notes.
 
-Khám/Spa dùng chung partial unique pet/date/time khi status khác cancelled/no_show.
-Lifecycle có row lock, revision/history; bệnh án liên kết + completion/history +
-outbox cùng transaction. Sửa/xóa bệnh án liên kết cũng khóa appointment và kiểm
-reservation. `HELD`/`INVOICED` chặn mutation xung đột; proof reservation P1 được
-giữ riêng, chưa là billing HTTP runtime P4.
+Directory projection chỉ phục vụ tìm kiếm; lag có thể làm search tạm cũ. Quyền và related DTO được kiểm với Core hiện tại. Ba GET danh sách được [authorize trì hoãn](../../phase2-plan/architecture-work/adr-p12-deferred-list-authorization.md) sau khi biết trang dữ liệu, rồi fail-closed nếu Core không xác minh được. Đường ghi, route theo ID và calendar giữ scope của mình. Staff/doctor được giới hạn theo branch membership; admin/owner giữ policy tương ứng.
 
-Create appointment/record bắt buộc `Idempotency-Key`; cache kết quả/hash đã
-normalize được commit cùng domain/outbox. Retry qua replica hoặc mất HTTP body
-trả cùng resource; key khác nội dung trả 409. UI form giữ key qua kết quả chưa rõ,
-chặn double submit, thông báo đã lưu nếu reload lỗi. Không hardcode doctor ID
-không do Core xác minh; lịch chủ nuôi chưa chọn bác sĩ để staff phân công.
+Danh sách/lịch đọc trực tiếp bảng nguồn; appointment read projection, projector và projected/shadow mode đã gỡ. Activity còn source/cached. Không đánh đồng directory projection tìm kiếm với read model CQRS đã ngừng dùng.
 
-Sau P4, create/checkout invoice appointment dùng actual reservation/operation,
-key và 202 pending theo [billing runbook](billing-runtime.md). Hotel ở Core giữ
-nguyên. **Chưa được cutover hay bàn giao H**; whole-model migration còn P7.
+## Transaction, capacity và retry
 
-Migrations Core `20261011000600_directory_outbox`, Clinic
-`20261011000700_clinic_domains` đã deploy **chỉ** trên DB thử. Không tự rollback
-bằng drop table/trigger: dữ liệu Clinic mới cần được giữ/export/reconcile trước
-khi đổi writer. Full legacy migration/backup restore/cutover thuộc P7.
+- Clinic giữ các bất biến khám/Spa trong một DB: slot capacity theo branch/resource, chống trùng pet/bác sĩ, revision/history và khóa hàng cho lifecycle.
+- Tạo bệnh án gắn appointment, completion/history và outbox cùng transaction. Revision cũ trả 409; authorship do server xác định. Gắn bệnh án không được hoàn tất lịch ngoài chi nhánh actor.
+- HELD/INVOICED reservation chặn mutation xung đột. Billing dùng operation ở Core và reservation/terminal ở Clinic; xem [Billing](billing-runtime.md).
+- Create có Idempotency-Key; hash nội dung normalize, kết quả, nghiệp vụ và outbox commit cùng nhau. Retry cùng key qua replica trả cùng resource; đổi nội dung cùng key trả 409. Timeout không chứng minh write rollback; giữ key và đọc lại trạng thái.
+- Availability phải dùng capacity đúng branch ngay cả slot chưa có booking. Đổi capacity đồng thời với create/cancel/reschedule cần kiểm DB thật; test read-only không chứng minh bất biến này.
+
+## Object storage và ảnh
+
+Ảnh dùng Claim Check: metadata/audit trong Clinic DB, bytes trong bucket S3-compatible; đọc trả URL ký có hạn. Cấp BLOB_ENDPOINT, BLOB_PUBLIC_ENDPOINT, BLOB_BUCKET, BLOB_REGION, BLOB_ACCESS_KEY/BLOB_SECRET_KEY cho API/worker cần dùng bucket. BLOB_URL_TTL_SECONDS mặc định 300; MEDICAL_IMAGE_RETENTION_DAYS mặc định 30. Worker dọn object theo thời hạn giữ qua BLOB_CLEANUP_INTERVAL_MS.
+
+Endpoint public của bucket phải đúng origin trình duyệt truy cập được, dùng TLS khi trang chạy HTTPS. Bucket lỗi làm thao tác ảnh không phục vụ được; không lấy disk cục bộ của một API replica làm nguồn ảnh chung. Xem [deployment](../../docs/phase2-architecture/06-deployment.md) và [ADR ảnh](../../phase2-plan/architecture-work/adr-aq09-image-retention.md).
+
+## Migration và kết thúc
+
+Migrate bằng deploy/suite đúng DB Clinic; không áp proof schema lên DB runtime. Sau khi Clinic nhận ghi, đổi route về writer cũ không phải rollback dữ liệu. Quy trình chuyển ownership, đối soát và xử lý sau mở ghi nằm ở [migration runbook](migration-runtime.md).
+
+```powershell
+docker compose -f deploy/phase2/compose.test.yml stop
+```

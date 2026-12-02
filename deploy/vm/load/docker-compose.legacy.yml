@@ -1,0 +1,22 @@
+# Architecture comparison, load project (pet-load) only, never the demo: `run.sh --arch legacy` adds this overlay after
+# docker-compose.load.yml. Core then serves the clinical routes itself from its own database (legacy mode of the same
+# commit): no Clinic URL, so `servesClinical` mounts the legacy routers and sources (backend/src/composition/config.ts),
+# and run.sh stops the Clinic containers (and core-billing, which calls Clinic) after start-up so none is in the path.
+#
+# What this baseline is: the split with Clinic folded back into Core. It is NOT a full monolith (Notification stays a
+# separate service on both sides) and NOT feature-equivalent: Core's legacy booking checks only one pet per slot (a
+# unique index); it has no slot capacity trigger, no branch capacity and no chain-wide doctor rule, which the Clinic
+# service enforces. Name the comparison accordingly ("split vs Core legacy of the same commit, not
+# feature-equivalent"); do not read any ratio as a bound of the pure cost of splitting.
+#
+# The runtime role core_app is refused on the legacy clinical tables on purpose (deploy/phase2/db-roles/core.sql), so
+# legacy Core connects with the owner credentials of the env file (DATABASE_URL, as `migrate` does).
+# Database connections: every runtime process has DB_POOL_LIMIT connections (default 4). The split has 2 Core + 2
+# Clinic processes = 16; legacy has 2 Core processes, so 8 each keeps the same 16 in total.
+services:
+  api:
+    environment:
+      PHASE2_RUNTIME_REQUIRED: "0"
+      CLINIC_SERVICE_URL: ""
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in a private env file}
+      DB_POOL_LIMIT: "8"

@@ -7,7 +7,15 @@ import {
   type RoomType,
   type PaymentStatus,
 } from '@prisma/client';
-import type { ListsRepository, ListData, ListQuery, ListResource, ListScope } from '../../application/ports/lists.js';
+import type {
+  BranchWhere,
+  ListsRepository,
+  ListData,
+  ListQuery,
+  ListResource,
+  ListScope,
+} from '../../application/ports/lists.js';
+import { branchFilter } from '../../domain/branchScope.js';
 
 export const emptyListData = (): ListData => ({
   owners: [],
@@ -33,7 +41,10 @@ export const listFilters = (scope: ListScope, query: ListQuery) => {
     OR: [text('name'), text('breed'), text('microchipId'), text('id'), { owner: contact() }],
   });
   const joinedSearch = () => (query.q ? [{ pet: petSearch() }, { owner: contact() }] : []);
-  return { bounds, ownerId, identity, owner, text, contact, petSearch, joinedSearch };
+  // M2.2: the requested branch within the actor's branches (none outside them), else all of their branches.
+  const scoped = branchFilter({ branchIds: scope.branchIds }, query.branchId);
+  const branch = scoped === undefined ? {} : { branchId: scoped === 'none' ? { in: [] as string[] } : scoped };
+  return { bounds, ownerId, identity, owner, text, contact, petSearch, joinedSearch, branch };
 };
 export type ListFilters = ReturnType<typeof listFilters>;
 
@@ -97,9 +108,14 @@ export class PrismaListsRepository implements ListsRepository {
         } else if (resource === 'hotelBookings') {
           ({ total, counts } = await this.hotelBookingPage(tx, query, data, filters));
         } else if (resource === 'dailyCareNotes') {
+          // M2.2: a note has the branch of its booking, so a scoped staff member or doctor reads only the notes of
+          // their branches; the bookingId of another branch lists nothing (like the hotel booking list's `id`).
           const where: Prisma.DailyCareNoteWhereInput = {
             ...identity,
-            ...(scope.ownerId ? { booking: { ownerId: scope.ownerId }, visibleToOwner: true } : {}),
+            ...(scope.ownerId ? { visibleToOwner: true } : {}),
+            ...(scope.ownerId || filters.branch.branchId
+              ? { booking: { ...(scope.ownerId ? { ownerId: scope.ownerId } : {}), ...filters.branch } }
+              : {}),
             ...(query.bookingId ? { bookingId: query.bookingId } : {}),
           };
           [total, data.dailyCareNotes] = await Promise.all([
@@ -132,6 +148,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.roomType ? { roomType: query.roomType as RoomType } : {}),
+      ...filters.branch,
       ...(query.mode === 'unbilled' ? { status: { in: ['in_stay', 'checked_out'] }, invoices: { none: {} } } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('id')] } : {}),
     };
@@ -160,6 +177,7 @@ export class PrismaListsRepository implements ListsRepository {
       ...owner,
       ...identity,
       ...(query.bookingId ? { hotelBookingId: query.bookingId } : {}),
+      ...filters.branch,
       ...(query.appointmentId ? { appointmentId: query.appointmentId } : {}),
       ...(query.q ? { OR: [...joinedSearch(), text('invoiceCode'), text('transferCode'), text('id')] } : {}),
     };
@@ -222,7 +240,7 @@ export class PrismaListsRepository implements ListsRepository {
       orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
     });
   }
-  async billingFigures(month?: string) {
+  async billingFigures(month?: string, branchId?: BranchWhere) {
     let range: { gte: Date; lt: Date } | undefined;
     if (month) {
       const [year, number] = month.split('-').map(Number);
@@ -235,12 +253,12 @@ export class PrismaListsRepository implements ListsRepository {
       async tx => {
         const paid = await tx.invoice.groupBy({
           by: ['type'],
-          where: { paymentStatus: 'paid', ...(range ? { paidAt: range } : {}) },
+          where: { paymentStatus: 'paid', ...(range ? { paidAt: range } : {}), ...(branchId ? { branchId } : {}) },
           _sum: { totalAmount: true },
           _count: true,
         });
         const unpaid = await tx.invoice.aggregate({
-          where: { paymentStatus: 'unpaid', ...(range ? { issuedAt: range } : {}) },
+          where: { paymentStatus: 'unpaid', ...(range ? { issuedAt: range } : {}), ...(branchId ? { branchId } : {}) },
           _sum: { totalAmount: true },
           _count: true,
         });

@@ -1,3 +1,5 @@
+import { DEFAULT_BRANCH_ID } from '@nipopeto/contracts';
+import { assertInBranchScope, branchScope } from '../../domain/branchScope.js';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
@@ -5,7 +7,25 @@ import type { InvoiceRepository, InvoiceLine, BankTransferDetails, TransferQrGen
 import pricing from '../../domain/pricing.json' with { type: 'json' };
 import { money, lines } from '../../domain/billing/charges.js';
 
+// The owner's notice that a new invoice waits for payment.
+const paymentRequested = (ownerId: string, invoiceCode: string, totalAmount: number, branchId: string) => ({
+  recipientOwnerId: ownerId,
+  recipientRole: 'owner',
+  type: 'invoice_requested',
+  title: 'Yêu cầu thanh toán',
+  message: `Hóa đơn ${invoiceCode}: ${totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
+  actionUrl: '/owner/billing',
+  branchId,
+});
+
 export class InvoicesService {
+  // M2.2: an invoice of a branch outside a scoped actor's branches does not exist for them. branch_id never
+  // changes (invoices_branch_immutable), so checking before the locked write is safe; unscoped actors read nothing.
+  private async inScope(actor: Actor, id: string) {
+    if (!branchScope(actor)) return;
+    const invoice = await this.invoices.find(id);
+    if (invoice) assertInBranchScope(actor, invoice.branchId, 'Không tìm thấy hóa đơn.');
+  }
   constructor(
     private readonly invoices: InvoiceRepository,
     private readonly bankTransfer: BankTransferDetails | null = null,
@@ -50,6 +70,7 @@ export class InvoicesService {
       const source = await tx.source(type, relatedId);
       if (!source || (selfCheckout && source.ownerId !== actor.sub))
         throw new BusinessError(404, 'Không tìm thấy dịch vụ.');
+      assertInBranchScope(actor, source.branchId ?? DEFAULT_BRANCH_ID, 'Không tìm thấy dịch vụ.');
       if (
         source.status !== (type === 'appointment' ? 'completed' : 'in_stay') &&
         !(type === 'hotel_booking' && source.status === 'checked_out')
@@ -83,6 +104,7 @@ export class InvoicesService {
       if (totalAmount <= 0) throw new BusinessError(422, 'Tổng tiền phải lớn hơn 0.');
       const invoice = await tx.create({
         type,
+        branchId: source.branchId ?? DEFAULT_BRANCH_ID,
         ownerId: source.ownerId,
         petId: source.petId,
         appointmentId: type === 'appointment' ? relatedId : null,
@@ -94,14 +116,7 @@ export class InvoicesService {
         items,
         notes: typeof input.notes === 'string' ? input.notes.trim() || null : null,
       });
-      await tx.notify({
-        recipientOwnerId: source.ownerId,
-        recipientRole: 'owner',
-        type: 'invoice_requested',
-        title: 'Yêu cầu thanh toán',
-        message: `Hóa đơn ${invoice.invoiceCode}: ${totalAmount.toLocaleString('vi-VN')} VND. Vui lòng kiểm tra các khoản phí.`,
-        actionUrl: '/owner/billing',
-      });
+      await tx.notify(paymentRequested(source.ownerId, invoice.invoiceCode, totalAmount, invoice.branchId));
       return invoice;
     });
   }
@@ -117,6 +132,8 @@ export class InvoicesService {
   async transferQr(actor: Actor, id: string) {
     const invoice = await this.invoices.find(id, actor.role === 'owner' ? actor.sub : undefined);
     if (!invoice) throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
+    // M2.2: another branch's invoice does not exist for a scoped staff member (before any 409 about its state).
+    assertInBranchScope(actor, invoice.branchId, 'Không tìm thấy hóa đơn.');
     if (
       invoice.paymentStatus !== 'unpaid' ||
       invoice.paymentChannel !== 'bank_transfer' ||
@@ -146,18 +163,21 @@ export class InvoicesService {
     authorize(actor, 'billing.manage');
     if (typeof reason !== 'string' || !reason.trim() || reason.length > 500)
       throw new BusinessError(422, 'Nhập lý do chưa xác nhận (tối đa 500 ký tự).');
-    return this.invoices.rejectTransfer(id, reason.trim(), actor);
+    const note = reason.trim();
+    return this.inScope(actor, id).then(() => this.invoices.rejectTransfer(id, note, actor));
   }
   pay(actor: Actor, id: string, paymentMethod: unknown = 'cash') {
     authorize(actor, 'billing.manage');
     if (typeof paymentMethod !== 'string' || !['cash', 'bank_transfer'].includes(paymentMethod))
       throw new BusinessError(422, 'Phương thức thanh toán không hợp lệ.');
-    return this.invoices.pay(id, paymentMethod, new Date(), actor);
+    const method = paymentMethod;
+    return this.inScope(actor, id).then(() => this.invoices.pay(id, method, new Date(), actor));
   }
   async paymentHistory(actor: Actor, id: string) {
     authorize(actor, 'billing.audit');
     const invoice = await this.invoices.find(id);
     if (!invoice) throw new BusinessError(404, 'Không tìm thấy hóa đơn.');
+    assertInBranchScope(actor, invoice.branchId, 'Không tìm thấy hóa đơn.');
     return this.invoices.paymentHistory(id);
   }
 }

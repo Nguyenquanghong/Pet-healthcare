@@ -6,8 +6,7 @@ PCN01–PCN02, một Clinic mặc định. Helper được nhúng trong notebook
 pin commit `5881154`; upload và Run All, không cần push trước.
 [Phạm vi, cách đọc kết quả và kiểm thử](pcn-comparison.md).
 
-Mở [phase2-kaggle.ipynb](../phase2-kaggle.ipynb). Đây là notebook mới cho ba
-service; giữ nguyên notebook cũ trong `benchmarks/kaggle/` và notebook local.
+Mở [phase2-kaggle.ipynb](../phase2-kaggle.ipynb) để chạy ba service. Đây là công cụ riêng với notebook PCN và notebook local; mỗi công cụ có source/workload được mô tả riêng.
 
 ## Clone Git trong Kaggle — mặc định
 
@@ -16,14 +15,14 @@ Import [phase2-kaggle.ipynb](../phase2-kaggle.ipynb), chọn CPU/Internet On r�
 Cell đầu mặc định `SOURCE_MODE='git'`, URL repo
 `https://github.com/Nguyenquanghong/Pet-healthcare.git` và nhánh
 `phase2/service-split-checkpoint-20261012`. Đặt `GIT_REF` là nhánh hoặc SHA đã push
-có các file Kaggle mới; có thể pin `EXPECTED_COMMIT` bằng full SHA.
+có đủ module mà notebook cần; có thể pin `EXPECTED_COMMIT` bằng full SHA.
 
 Notebook tự clone/fetch/checkout trong `/tmp`, ghi commit thật và hash các file
 tracked vào report, rồi cài dependency/build/start stack. Không cần Dataset source.
 Nếu repo private, đặt `PRIVATE_REPO=True` và thêm Kaggle Secret `PET_GITHUB_TOKEN`
 quyền đọc repo. Token dùng askpass riêng, không nằm URL, command args hoặc output.
 
-Notebook kiểm ref có workflow mới trước apt/build. Report ghi commit thực sự đã
+Notebook kiểm ref có đủ module hỗ trợ trước apt/build. Ref mặc định là snapshot, không tự đại diện checkout hiện tại. Report ghi commit thực sự đã
 clone; không dùng HEAD ở máy người gửi để giả làm provenance của Kaggle.
 
 ## Snapshot archive — tùy chọn
@@ -43,8 +42,7 @@ Import riêng file `.ipynb` vào Kaggle. Chọn Python/CPU/Internet On. Notebook
 tự xác minh hash, cài Node 24.16.0/PostgreSQL/RabbitMQ/Redis/Nginx và `npm ci`
 trong phiên Kaggle, sau đó build ba service. Không cần Docker hay server public.
 
-Nếu có nhiều receipt trong Input, đặt `RECEIPT_PATH` chính xác. Không dùng gói H
-ngày 12/10 hoặc gói trước khi bổ sung Kaggle; notebook từ chối source thiếu module.
+Nếu có nhiều receipt trong Input, đặt RECEIPT_PATH chính xác. Gói phải chứa đủ module Kaggle của notebook; source thiếu module bị từ chối trước khi chạy.
 Gói source không chứa `.env`, credential, DB, node_modules hay generated clients.
 
 ## Chạy và đọc kết quả
@@ -78,7 +76,7 @@ DB có sẵn, không kill theo tên process. Quota không reset giữa warmup/st
 
 ## Cách đánh giá và giới hạn
 
-[NFR định lượng](../../../phase2-plan/07-benchmark-protocol.md) và
+[Giao thức đo](../../../phase2-plan/07-benchmark-protocol.md) và
 [acceptance.json](acceptance.json) là tiêu chí trước đo. Scheduler open-loop giới
 hạn in-flight, ghi drop khi không phát kịp; không đổi thành closed-loop. Client
 tôn trọng Retry-After theo actor/nhóm API, ghi client_backoff vào mẫu số scheduled.
@@ -105,9 +103,7 @@ python -m unittest discover -s benchmarks/phase2/kaggle -p test_benchmark.py -v
 node --check benchmarks/phase2/kaggle/stack.mjs
 ```
 
-Các test này kiểm scheduler/đánh giá/đối soát/contract và notebook; không chứng minh
-apt/native stack chạy thành công trên Kaggle. Trạng thái chạy thật xem STATUS và
-evidence, không suy kết quả từ việc notebook hợp lệ cú pháp.
+Các test này kiểm scheduler/đánh giá/đối soát/contract và notebook; không chứng minh apt/native stack chạy thành công trên Kaggle. Kết quả thực thi phải lấy từ report của đúng source/config và lượt chạy, không suy từ việc notebook hợp lệ cú pháp.
 
 Nguồn nền tảng: [Kaggle Notebooks](https://www.kaggle.com/docs/notebooks),
 [RabbitMQ configuration](https://www.rabbitmq.com/docs/configure),

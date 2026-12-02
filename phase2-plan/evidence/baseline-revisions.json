@@ -6,15 +6,59 @@
     "reason": "Authorized Docker build fix committed in 18c1788320504df10256c9bf02cecddd36515ef4; original bytes retained in checkpoint 41d8a72."
   },
   {
-    "path": "README.md",
-    "originalSha256": "18a61fb2b4ff02858a0f9ed2aa4b159d5a23bf661d3884acc412337447cfa118",
-    "currentSha256": "c045ea844ed32b9ebd0484f8b16943e545e2c307630308fc07c66aa065e9fb6f",
-    "reason": "Authorized Docker/phase2 instructions updated to match verified service wiring and avoid legacy seed in split mode."
-  },
-  {
     "path": "docker-compose.yml",
     "originalSha256": "1fe2228101da01edfa5729695904866f083871d4ef0c5c2bc584686d876b2dba",
-    "currentSha256": "cf69d225da30c7e6b07417498b6467eaed7b4112125e9855f0acc818415bc2c3",
-    "reason": "Authorized A01 Notification split wiring, isolated Docker regression passed; original baseline retained in local-changes.md."
+    "currentSha256": "3e25d130a0ff1f4ba09d11ca9156c6f723fcbd45ac45d469912ad6fde4f78514",
+    "reason": "Reviewed 02/12: later committed changes e479a45 (5 MB medical images, per-client API limit) and 8792bb6 (backend/src/phase2 relocated); bytes equal HEAD."
+  },
+  {
+    "path": "README.md",
+    "originalSha256": "18a61fb2b4ff02858a0f9ed2aa4b159d5a23bf661d3884acc412337447cfa118",
+    "currentSha256": "18db76327905fc3f5f14e4b183cc87e7725b7b22a1fc1886f744d67c2c1027a9",
+    "reason": "Authorized documentation placement review: describe current application and architecture; historical prose preserved outside the repository. Re-pinned 02/12 after the later edit of the same review."
+  },
+  {
+    "path": "backend/README.md",
+    "originalSha256": "eef8a5671bcabda60b4ccbcc21d300342d2538e9d2196c365eec4f4ee6189f5f",
+    "currentSha256": "bd422dc52c4ff9674207bb59bb9c341048a9c6a41d280400e0bf196fd2635ee2",
+    "reason": "Authorized documentation placement review: describe current application and architecture; historical prose preserved outside the repository."
+  },
+  {
+    "path": "frontend/README.md",
+    "originalSha256": "e7deaa13082a2806a3655b8ef9b2f6ffb4d03c52b48ab23ac57fe6a88325d232",
+    "currentSha256": "7635ae540d365fd8098a7cb3d9eaef86fc4d210a4b78377d2d0e54f2604892d3",
+    "reason": "Authorized documentation placement review: describe current application and architecture; historical prose preserved outside the repository."
+  },
+  {
+    "path": "frontend/nginx/default.conf.template",
+    "originalSha256": "df473a3e3b60207467c244a0ee88b82d0a675a95ee60d8176bdc0a3084f33d14",
+    "currentSha256": "188001cbe496f0b08b8f31529348e819e598ef0a6da0fc883312057a201079c4",
+    "reason": "Reviewed 02/12: committed changes b275e30 (Core keepalive), 06ade0c (TLS/deploy hardening) and 45542a2 (VNPay sandbox deployment); bytes equal HEAD."
+  },
+  {
+    "path": "backend/tests/http-proxy.test.mjs",
+    "originalSha256": "00fc1d00d05c17b4e85595b6656b493b0b229763c426a250187234c417a9dd82",
+    "currentSha256": "1a850917eefcff35e7e66b87f341a566723a2190d049b670437a847de9216023",
+    "reason": "Reviewed 02/12: committed change 7c32c44 (Phase 1 monolith moved to backend/src/legacy, tests follow the new paths); bytes equal HEAD."
+  },
+  {
+    "path": "benchmarks/kaggle/pcn_checks.mjs",
+    "originalSha256": "54d28ac4257ea1dd96f7798cc44754543706bc0d803950ada6d64728b616aa93",
+    "currentSha256": "9ff95b8694781d7727bdf151e036170b68d41aa8c178e441fd07bcd40fc07021",
+    "reason": "Reviewed 02/12: committed change a18fd91 (PCN fixtures follow today's capacity rules); bytes equal HEAD."
+  },
+  {
+    "path": "backend/src/app.ts",
+    "originalSha256": "e7b61b848ad8931d0befb17b830921ef62a94e8aeeabec3e2e08b078329838ad",
+    "currentSha256": null,
+    "removed": true,
+    "reason": "Reviewed 02/12: removed by committed change 7c32c44, which moved the Phase 1 monolith (createApp) to backend/src/legacy."
+  },
+  {
+    "path": "phase2-plan-gpt61.zip",
+    "originalSha256": "6e6caa7c8071f8c0f6dc8cf15f9368347beee99af299af3efe6595fd450d8f8a",
+    "currentSha256": null,
+    "removed": true,
+    "reason": "Reviewed 02/12: removed by committed change 12f3340, which moved the old phase-2 plan package from the repository root to the plan archive."
   }
 ]

@@ -81,11 +81,11 @@ test('sign-in, register, activation and password requests spend their own bucket
       [30, 900000],
     ],
   );
-  assert.equal(spent.at(-1).buckets[1].identity, 'account:/auth/owner/login:ann@example.com');
+  assert.equal(spent.at(-1).buckets[1].identity, 'account:owner-login:ann@example.com');
   assert.equal((await send('/api/auth/admin/login', json({ username: 'Root' }))).status, 201);
-  assert.equal(spent.at(-1).buckets[1].identity, 'account:/auth/admin/login:root');
+  assert.equal(spent.at(-1).buckets[1].identity, 'account:admin-login:root');
   assert.equal((await send('/api/auth/admin/login', json({ email: 5 }))).status, 201);
-  assert.equal(spent.at(-1).buckets[1].identity, 'account:/auth/admin/login:invalid');
+  assert.equal(spent.at(-1).buckets[1].identity, 'account:admin-login:invalid');
   await send('/api/auth/owner/register', json({}));
   assert.equal(group(), 'auth-register');
   assert.equal(spent.at(-1).buckets[0].limit, 300);
@@ -167,6 +167,12 @@ test('Core labels every route it serves or proxies by template, and nothing else
     '/api/public/rescue/tok/report': '/api/public/rescue/:token', // the label has never carried the /report suffix
     '/api/public/pets/tok': '/api/public/pets/:token',
     '/api/public/pets/tok/rescue-reports': '/api/public/pets/:token/rescue-reports',
+    '/api/branches': '/api/branches', // M1 multi-branch
+    '/api/branches/cn2': '/api/branches/:id',
+    '/api/branches/staff': '/api/branches/staff', // M2.2
+    '/api/branches/staff/u-1': '/api/branches/staff/:userId',
+    '/api/appointments/capacity': '/api/appointments/capacity', // M2.1
+    '/api/appointments/capacity/exam': '/api/appointments/capacity/:resourceGroup',
     '/api/dashboard/clinic/activity': undefined,
     '/api/medical-records/images/abc/restore': undefined,
     '/api/unknown/abc': undefined,

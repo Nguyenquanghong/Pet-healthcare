@@ -1,80 +1,56 @@
-# P2 Notification runtime và rehearsal riêng
+# Notification: API, inbox, retry và import fixture
 
-**Cập nhật local 13/10/2026:** root Compose đã có Notification API/worker,
-PostgreSQL riêng và RabbitMQ/relay trong [bản sửa A01](../../phase2-plan/evidence/fixes-20261013.md).
-Phần rehearsal bên dưới giữ phạm vi lịch sử; chưa cutover DB đang dùng.
+Notification sở hữu thông báo, trạng thái đọc/xóa, inbox/dedup và dữ liệu thu hồi phiên nhận qua event. Core chuyển /api/notifications đến Notification qua ServiceProxy; không fallback local writer khi downstream lỗi. Manual send xác minh quyền/recipient hiện tại qua Core private endpoint.
 
-**Cấu hình runtime đích hiện tại ở [P6 auth/resilience](resilience-runtime.md).**
-Các credential/env P2–P5 bên dưới là compatibility proof lịch sử; không dùng
-chúng để deploy target. `phase2:verify` hiện gồm P1–P6 và E2E thật, cần Redis
-và Nginx; trên Windows chạy `npm run phase2:prepare:nginx` trước.
+## Chạy kiểm trên hạ tầng thử
 
-Chỉ dùng project `pet-phase2-p1-test`. Không áp các lệnh này lên `.env`/DB demo.
-`npm run phase2:test:notification-runtime` dựng Core/Notification HTTP trên ports
-trống, hai process Notification, fixture RSA, ba DB và worker thật; tự đóng đúng
-process đã tạo. Đây là cách kiểm chứng đầy đủ mà không phải cấu hình secret thủ công.
+Theo [chuẩn bị chung](README.md), cần Node 24, service build, bốn container thử và Chromium nếu chạy UI. Suite cấp credential/RSA, chọn ports trống và quản lý các process của chính nó.
 
 ```powershell
+npm run phase2:build
 npm run phase2:up
-npm run phase2:verify
-npm test
-# UI tests dùng built frontend, mọi API bị intercept
-$env:PLAYWRIGHT_SKIP_BROWSER_GC = '1'
-npx playwright install chromium --only-shell
+npm run phase2:test:notification
+npm run phase2:test:notification-runtime
+npm exec -- playwright install chromium
+npm run build -w frontend
 npm run phase2:test:notification-ui
 ```
 
-`phase2:verify` gồm build, contracts, boundaries, writer audit, P1 integration,
-P2 Notification CRUD/inbox và P2 Core/manual-send/migration/outage. Legacy mutating suites mặc định vẫn không chạy; real phase2 E2E có guard và
-stack riêng, đã bổ sung từ P5, hiện dùng strict P6 credentials/shared limiter.
+Notification unit/integration kiểm CRUD, inbox/manual-send, scope, duplicate, migration fixture và downstream outage. UI suite intercept API; muốn kiểm frontend với API/SQL/broker thật dùng `npm run phase2:test:e2e`.
 
-## Composition và cấu hình
+## Runtime và cấu hình
 
-Core entrypoint `backend/src/index.ts` dùng `phase2/coreApp.ts`, giữ nguyên file
-`app.ts` có thay đổi người dùng. Core chuyển `/api/notifications/**` đến một
-Notification origin cố định, deadline 4 giây, chỉ forward actor token/request key.
-Không cấu hình service trả 503; không fallback local Notification writer.
-Private `/internal/notifications/authorize-send` yêu cầu cả service credential
-và Bearer actor hợp lệ; chỉ đọc current actor role và recipient owner trong Core.
-Không proxy `/internal` ra public edge. Thư mục này chưa thay stack/Nginx đang dùng.
+Dùng [cấu hình strict](resilience-runtime.md), PHASE2_RUNTIME_REQUIRED=1 và các token riêng theo endpoint.
 
-| Runtime                  | Cấu hình cần có                                                                                                                                                       |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core API                 | Core DATABASE_URL; JWT_PRIVATE_KEY/JWT_PUBLIC_KEY PEM cùng cặp RSA, JWT_ISSUER/JWT_AUDIENCE; NOTIFICATION_SERVICE_URL origin; NOTIFICATION_SERVICE_TOKEN 32–512 ký tự |
-| Notification API         | Notification DATABASE_URL; JWT_PUBLIC_KEY/JWT_ISSUER/JWT_AUDIENCE giống Core; CORE_SERVICE_URL origin; cùng NOTIFICATION_SERVICE_TOKEN; PORT riêng                    |
-| Core runtime relay       | Core DATABASE_URL; BROKER_URL; BROKER_PREFIX; `npm run worker:notifications -w backend`                                                                               |
-| Notification consumer    | Notification DATABASE_URL; BROKER_URL; cùng BROKER_PREFIX; `npm run worker:built -w @nipopeto/notification`                                                           |
-| Clinic proof relay/inbox | Clinic DATABASE_URL/BROKER_URL/BROKER_PREFIX; `npm run worker:built -w @nipopeto/clinic`                                                                              |
+| Process | Cấu hình |
+| --- | --- |
+| Core API | DB Core, RSA signing config, NOTIFICATION_SERVICE_URL, CORE_NOTIFICATION_SEND_TOKEN |
+| Notification API | DB Notification, JWT_PUBLIC_KEY/JWT_ISSUER/JWT_AUDIENCE/JWT_KEY_ID, CORE_SERVICE_URL, CORE_NOTIFICATION_SEND_TOKEN, PORT |
+| Core relay | DB Core, BROKER_URL/BROKER_PREFIX; `npm run worker:notifications -w backend` |
+| Notification consumer | DB Notification, BROKER_URL/BROKER_PREFIX; `npm run worker:built -w @nipopeto/notification` |
 
-Credential service dùng riêng cho authorize-send, không là JWT signing key.
-Core giữ HS256 legacy khi không có bất kỳ asymmetric config nào; khi có RSA config
-chỉ chấp nhận RS256. Split Notification URL yêu cầu cấu hình RSA đầy đủ có private
-key và credential; token HS256 cũ cần đăng nhập lại trước cutover sau này.
-Expiry mặc định 8h, PBKDF2 async 210000 vòng không thay. Kid/key rotation, shared
-limiter, auth surge và thu hồi tức thời vẫn thuộc P6.
+Notification không giữ JWT signing key. Service token dành riêng cho /internal/notifications/authorize-send; endpoint còn yêu cầu Bearer actor. Core kiểm tồn tại, role và dữ liệu recipient tại nguồn. Không mở private endpoint ra ingress public.
 
-Migrations chỉ chạy qua suite đã guard: full Core schema tại
-`p2_core_test/core_runtime_test`, Notification/Clinic tại DB của mình/schema
-`p1_proof`. `backend/prisma/phase2` vẫn là Core billing proof riêng; worker:built
-của backend là proof relay, worker:notifications dùng Core runtime outbox.
-Không trộn hai schema/client. Không chạy db:migrate/db:seed legacy theo runbook này.
+Trong Core composition, [currentAccount](../../backend/src/middleware/currentAccount.ts) xác minh tài khoản/role/passwordChangedAt trước request authenticated, kể cả trước gateway. Notification kiểm SessionRevocation local từ identity.sessions-revoked.v1. Đường đi thẳng tới Notification có độ trễ event và không thay thế mọi kiểm tài khoản hiện tại của Core ingress; không suy xác minh chữ ký thành thu hồi tức thì.
 
-`core_runtime_test` dùng chung giữ lại outbox chưa publish của các suite khác (không
-reset). Từ 22/10, suite chạy Core worker với `OUTBOX_CREATED_AFTER` = thời điểm bắt
-đầu run theo đồng hồ DB trừ 1s, nên chỉ relay event của run; event cũ giữ nguyên.
-Worker từ chối biến này (`WORKER_START_FAILED`) khi thiếu
-`PHASE2_TEST_CONFIRM=pet-phase2-p1-test` hoặc giá trị không phải ISO UTC. Không đặt
-biến này ở môi trường thật.
+Core runtime relay và proof relay là hai process/schema khác nhau: `worker:notifications` dùng Core runtime outbox, `worker:built -w backend` dùng proof schema riêng. Không trộn client/connection string.
 
-## Rehearsal Notification legacy fixture
+## Inbox và vòng đời sự kiện
 
-Suite runtime tạo legacy source fixtures có ID/status/timestamps cũ, xác minh
-DB/role/marker rồi kiểm export/import. CLI chỉ chấp nhận các endpoint fixture
-hardcoded; không đọc `.env`, không hỗ trợ DB thật trong P2.
+- Producer commit nghiệp vụ cùng outbox; relay chỉ đánh published sau broker confirm.
+- Consumer kiểm envelope/type, áp hiệu ứng và InboxEvent cùng transaction, ACK sau commit. Trùng eventId không tạo lại thông báo hoặc đưa read về sent.
+- Lỗi permanent vào DLQ; transient dùng thang delay, không giữ consumer ngủ chặn message tiếp theo. Identity có queue/channel riêng để không chờ backlog notification.
+- Category/type và branchId của thông báo dựa vào contracts; thông báo ở branch khác main giữ branch metadata tương ứng.
+- Replay giữ nguyên eventId và phạm vi hữu hạn; xem [event/replay](README.md). Không dùng xóa inbox/purge queue để ép một lượt chạy đạt.
+
+OUTBOX_CREATED_AFTER là filter dành cho suite Core worker trên DB thử giữ dữ liệu; worker chỉ nhận khi có PHASE2_TEST_CONFIRM=pet-phase2-p1-test và timestamp ISO UTC hợp lệ. Không dùng filter này để bỏ qua backlog trên deployment.
+
+## Import Notification legacy trên fixture
+
+[migrate-notifications.mjs](../../tools/phase2/migrate-notifications.mjs) chỉ nhận endpoint fixture định sẵn; không đọc .env hay nhận DB thật tùy ý. Suite runtime tạo legacy fixture có ID/read state/timestamps, kiểm export/import và collision.
 
 ```powershell
 $env:PHASE2_TEST_CONFIRM = 'pet-phase2-p1-test'
-# Chọn tên artifact mới; export dùng flag wx, không ghi đè file cũ.
 $snapshot = 'test-results/phase2/notification-rehearsal-new.json'
 node tools/phase2/migrate-notifications.mjs export $snapshot
 node tools/phase2/migrate-notifications.mjs dry-run $snapshot
@@ -82,19 +58,12 @@ node tools/phase2/migrate-notifications.mjs import $snapshot
 node tools/phase2/migrate-notifications.mjs verify $snapshot
 ```
 
-CLI kiểm đúng ba container/project, PostgreSQL 127.0.0.1:55432, database/role/schema
-và marker trước writes. Artifact chỉ ở thư mục test-results/phase2 đã ignore;
-report stdout chỉ có counts/checksum. Dry-run kiểm fields/checksum/duplicate/collision,
-không ghi. Import mỗi row qua inbox+effect atomic, event ID xác định từ legacy ID;
-lỗi giữa chừng có thể resume bằng cùng snapshot. Collision không bị overwrite.
-Verify cho phép sent→read và delete sau import, không làm lùi trạng thái.
+Chọn tên output mới: export dùng exclusive create. CLI kiểm project, PostgreSQL 127.0.0.1:55432, database/role/schema và marker trước ghi. Dry-run kiểm field/hash/duplicate/collision; import row qua inbox+effect atomic với event ID xác định từ legacy ID. Cùng snapshot có thể resume sau lỗi; collision không bị overwrite. Verify cho phép chuyển sent→read và delete sau import, không phục sinh notice đã xóa.
 
-P2 không quiesce writer thật, không cutover traffic hoặc restore production backup.
-Tại P7 cần freeze source, manifest/backup/restore riêng và chốt ownership; sau khi
-Notification có writes mới không rollback bằng cách chạy lại writer legacy.
-Bootstrap/header/dashboard còn đọc Notification legacy và polling cũ, cần adapter
-P5 trước cutover toàn ứng dụng. Trang hộp thư/count/manual send đã dùng API mới.
+Đây là rehearsal fixture, không quiesce writer thật hoặc cutover traffic. Chuyển ownership và rollback trước/sau mở ghi dùng [migration runbook](migration-runtime.md). Sau khi target có write mới, bật writer legacy lại không phải rollback an toàn.
 
-Kết thúc chỉ `docker compose -f deploy/phase2/compose.test.yml stop`, giữ volumes.
-Một PostgreSQL host và RabbitMQ local không chứng minh HA/host loss hoặc capacity.
-Xem STATUS/evidence về dependency advisories chưa xử lý, CI remote chưa chạy.
+```powershell
+docker compose -f deploy/phase2/compose.test.yml stop
+```
+
+DB, volume và queue lỗi được giữ; artifact có fixture/token chỉ nằm trong test-results riêng. Một PostgreSQL/broker trên một host không tự chứng minh HA hoặc năng lực phục vụ.

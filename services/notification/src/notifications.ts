@@ -1,5 +1,7 @@
 import { Prisma, type PrismaClient } from './generated/client/index.js';
 import {
+  BRANCH_ID_PATTERN,
+  DEFAULT_BRANCH_ID,
   hotelStatusUpdates,
   isNotificationCategory,
   notificationCategoryCounts,
@@ -10,6 +12,9 @@ import {
 export interface Actor {
   sub: string;
   role: 'owner' | 'doctor' | 'staff' | 'admin';
+  // NOTIF-BRANCH-SCOPE (review 02/12): set by app.ts, from Core's proof, only for a staff member or doctor limited to
+  // some branches; absent means the whole chain, so only app.ts may build an actor of a limited role.
+  branchIds?: string[];
 }
 export class ApiError extends Error {
   constructor(
@@ -35,6 +40,7 @@ function parseQuery(raw: Record<string, unknown>) {
     id?: string;
     status?: string;
     category?: NotificationCategory;
+    branchId?: string;
   } = {
     page: integer('page', 1, 1_000_000),
     pageSize: integer('pageSize', 20, 100),
@@ -53,10 +59,35 @@ function parseQuery(raw: Record<string, unknown>) {
     if (key === 'category') query.category = value as NotificationCategory;
     else query[key] = value;
   }
+  query.branchId = parseBranchId(raw.branchId);
   return query;
 }
-const scope = (actor: Actor): Prisma.NotificationWhereInput =>
-  actor.role === 'owner' ? { recipientOwnerId: actor.sub } : { recipientRole: 'admin' };
+// M2.3: absent, empty or `all` = every branch (unchanged); a slug names one branch.
+function parseBranchId(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string') throw new ApiError(422, 'Invalid branchId.');
+  const value = raw.trim();
+  if (!value || value === 'all') return undefined;
+  if (!BRANCH_ID_PATTERN.test(value)) throw new ApiError(422, 'Invalid branchId.');
+  return value;
+}
+// Rows written before M2.3 and rows of the main branch carry no branchId (NULL), so `main` matches both.
+const branchScope = (branchId: string): Prisma.NotificationWhereInput =>
+  branchId === DEFAULT_BRANCH_ID ? { OR: [{ branchId: null }, { branchId: DEFAULT_BRANCH_ID }] } : { branchId };
+// What a limited actor may see: the rows of their branches (`main` also matches NULL, as in branchScope).
+const branchLimit = (branchIds: string[]): Prisma.NotificationWhereInput =>
+  branchIds.includes(DEFAULT_BRANCH_ID)
+    ? { OR: [{ branchId: null }, { branchId: { in: branchIds } }] }
+    : { branchId: { in: branchIds } };
+// Every inbox read and write goes through here. `narrow` (the client's branchId filter) can only shrink the result: it is
+// ANDed with the actor's limit, so a branch outside the limit matches no row (empty list, 404 on one id), like Core.
+const scope = (actor: Actor, narrow: Prisma.NotificationWhereInput[] = []): Prisma.NotificationWhereInput => {
+  const and = [...(actor.branchIds?.length ? [branchLimit(actor.branchIds)] : []), ...narrow];
+  return {
+    ...(actor.role === 'owner' ? { recipientOwnerId: actor.sub } : { recipientRole: 'admin' }),
+    ...(and.length ? { AND: and } : {}),
+  };
+};
 const related = () => ({
   owners: [],
   pets: [],
@@ -77,7 +108,7 @@ export class Notifications {
       async tx => {
         // Tab counts ignore the selected tab; status counts and the page respect it.
         const tabs: Prisma.NotificationWhereInput = {
-          ...scope(actor),
+          ...scope(actor, query.branchId ? [branchScope(query.branchId)] : []),
           ...(query.id ? { id: query.id } : {}),
           ...(query.q
             ? {

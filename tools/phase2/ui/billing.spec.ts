@@ -1,12 +1,12 @@
 import {expect,test,type Page} from '@playwright/test';
 
-async function fixture(page:Page,role:'owner'|'admin'){
+async function fixture(page:Page,role:'owner'|'admin',invoicePatch:Record<string,unknown>={}){
   const owner={id:'p4-ui-owner',fullName:'Fixture owner',phone:'fixture',petIds:['p4-ui-pet']};
   const pet={id:'p4-ui-pet',ownerId:owner.id,name:'Fixture pet',species:'dog',healthStatus:'healthy',allergies:[]};
   const appointment={id:'p4-ui-appointment',ownerId:owner.id,petId:pet.id,type:'spa_bath',serviceName:'Fixture Spa',date:'2026-10-12',time:'10:00',status:'completed',statusRevision:1};
-  const invoice={id:'p4-ui-invoice',invoiceCode:'INV-FIXTURE',ownerId:owner.id,petId:pet.id,type:'appointment',appointmentId:appointment.id,subtotal:100000,totalAmount:100000,taxAmount:0,discountAmount:0,paymentStatus:'unpaid',items:[],issuedAt:'2026-10-11T01:00:00Z'};
+  const invoice={id:'p4-ui-invoice',invoiceCode:'INV-FIXTURE',ownerId:owner.id,petId:pet.id,type:'appointment',appointmentId:appointment.id,subtotal:100000,totalAmount:100000,taxAmount:0,discountAmount:0,paymentStatus:'unpaid',items:[],issuedAt:'2026-10-11T01:00:00Z',...invoicePatch};
   const state={currentOwnerId:role==='owner'?owner.id:'',owners:[owner],pets:[pet],appointments:[],medicalRecords:[],medicalImages:[],hotelBookings:[],dailyCareNotes:[],notifications:[],summary:{totals:{},species:{},appointmentStatus:{},hotelStatus:{},notificationCategory:{},unread:0,todayAppointments:0}};
-  const control={lose:false,pending:true,failed:false,failRefresh:false,failLookup:false,collections:0,sends:[] as {key:string|undefined;body:unknown}[],polls:0};
+  const control={lose:false,pending:true,failed:false,failRefresh:false,failLookup:false,collections:0,sends:[] as {key:string|undefined;body:unknown}[],polls:0,reconciles:0,reconcileFails:true};
   // All API/external URLs are intercepted; fixtures never reach a live backend.
   const payload=btoa(JSON.stringify({sub:role==='owner'?owner.id:'p4-ui-admin',role,iat:1}));
   await page.addInitScript(token=>sessionStorage.setItem('nipopeto_access_token',token),'fixture.'+payload+'.fixture');
@@ -17,10 +17,12 @@ async function fixture(page:Page,role:'owner'|'admin'){
     if(url.pathname==='/api/auth/me')return json({user:{...owner,id:role==='owner'?owner.id:'p4-ui-admin',role}});
     if(url.pathname==='/api/bootstrap')return control.failRefresh?json({error:'Refresh unavailable'},503):json(state);
     if(url.pathname==='/api/notifications/unread-count')return json({unread:0,asOf:new Date().toISOString()});
+    if(url.pathname==='/api/branches')return json({items:[{id:'main',code:'MAIN',name:'Nippon Pet Care',address:null,phone:null,openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'},{id:'cn2',code:'CN2',name:'Fixture CN2',address:'Fixture address CN2',phone:'0900 000 002',openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'}]});
     if(url.pathname==='/api/payments/options')return json({vnpayEnabled:false,bankTransfer:null});
     if(url.pathname==='/api/invoices/summary')return json({received:0,hotel:0,appointment:0,outstanding:0,paidCount:0,unpaidCount:0});
     if(url.pathname==='/api/invoices'&&url.searchParams.has('appointmentId')&&control.failLookup)return json({error:'Lookup unavailable'},503);
     if(url.pathname.endsWith('/payment-history'))return json([]);
+    if(url.pathname===`/api/payments/${invoice.id}/reconcile`&&req.method()==='POST'){control.reconciles++;return control.reconcileFails?json({error:'VNPay query unavailable'},503):json({message:'Đã đối soát.'});}
     if(url.pathname===`/api/invoices/${invoice.id}/pay`&&req.method()==='PATCH'){
       control.collections++; invoice.paymentStatus='paid'; return json({invoice});
     }
@@ -82,4 +84,36 @@ test('failed invoice lookup blocks creation until retry succeeds', async ({page}
   await page.getByRole('button', {name:'Thử lại',exact:true}).click();
   await expect(page.getByRole('dialog').getByRole('combobox', {name:/Đơn cần chốt phí/})).toHaveValue('appointment:p4-ui-appointment');
   expect(api.sends).toHaveLength(0);
+});
+
+// FRONT-RECONCILE-HIDDEN (review 02/12): a reconcile failure is shown on the list it was started from, and a retry
+// clears it.
+test('a failed VNPay reconcile is shown on the billing list and cleared by a successful retry', async ({page}) => {
+  const api = await fixture(page, 'admin', {paymentChannel: 'online'});
+  api.pending = false;
+  await page.goto('/admin/billing');
+  const reconcile = page.getByRole('button', {name: 'Đối soát VNPay', exact: true});
+  await reconcile.click();
+  await expect(page.getByRole('alert').filter({hasText: 'Chưa đối soát được VNPay cho hóa đơn INV-FIXTURE'})).toContainText('VNPay query unavailable');
+  expect(api.reconciles).toBe(1);
+  api.reconcileFails = false;
+  await reconcile.click();
+  await expect(page.getByText('Đã đối soát.', {exact: true})).toBeVisible();
+  await expect(page.getByRole('alert').filter({hasText: 'Chưa đối soát được VNPay'})).toHaveCount(0);
+  expect(api.reconciles).toBe(2);
+});
+
+// FRONT-INVOICE-BRANCH (review 02/12): the printed invoice names the branch that issued it, with its own address and
+// phone, not a fixed head-office address.
+test('a printed invoice shows the issuing branch, not a fixed address', async ({page}) => {
+  const api = await fixture(page, 'admin', {branchId: 'cn2'});
+  api.pending = false;
+  await page.goto('/admin/billing');
+  await page.getByRole('button', {name: /Xem \/ In/}).first().click();
+  const sheet = page.getByRole('dialog', {name: 'Chi tiết hóa đơn'});
+  await expect(sheet).toContainText('Fixture CN2');
+  await expect(sheet).toContainText('Fixture address CN2');
+  await expect(sheet).toContainText('Hotline: 0900 000 002');
+  await expect(sheet).not.toContainText('18 Phạm Hùng');
+  await expect(sheet).not.toContainText('1900 6868');
 });

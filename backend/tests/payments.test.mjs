@@ -43,6 +43,55 @@ test("browser return never writes; only verified IPN calls repository", async ()
   assert.equal(writes, 1);
   await assert.rejects(service.start({ sub: "staff", role: "staff" }, "invoice", "127.0.0.1"), { status: 403 });
 });
+test("disabling new payments preserves callback verification and settlement credentials", async () => {
+  const stopped = new VnpaySandboxGateway({ tmnCode: "TESTCODE", hashSecret: secret, returnUrl: "", active: false });
+  assert.equal(stopped.enabled(), false);
+  assert.equal(stopped.canSettle(), true, "settling an existing attempt does not need a return URL");
+  let writes = 0;
+  const service = new PaymentsService({
+    prepare: async () => assert.fail("disabled gateway must not create an attempt"),
+    confirm: async () => { writes++; return { RspCode: "00" }; },
+  }, stopped);
+  assert.equal(service.options().vnpayEnabled, false);
+  await assert.rejects(service.start({ sub: "owner", role: "owner" }, "invoice", "127.0.0.1"), { status: 409 });
+  for (const query of [
+    { ...signed(params), vnp_Amount: "100" },
+    signed({ ...params, vnp_TmnCode: "OTHER123" }),
+    { ...signed(params), vnp_TxnRef: ["reference", "other"] },
+  ]) assert.equal((await service.ipn(query)).RspCode, "97");
+  assert.equal(writes, 0);
+  assert.equal(service.verifyReturn(signed(params)).verified, true);
+  assert.equal(writes, 0);
+  assert.equal((await service.ipn(signed(params))).RspCode, "00");
+  assert.equal(writes, 1);
+  for (const config of [{ tmnCode: "", hashSecret: secret }, { tmnCode: "TESTCODE", hashSecret: "" }]) {
+    const invalid = new VnpaySandboxGateway({ ...config, returnUrl: "", active: false });
+    assert.equal(invalid.canSettle(), false);
+    assert.equal(invalid.verify(signed(params)), null);
+    await assert.rejects(invalid.query(attempt, "127.0.0.1"), { status: 409 });
+  }
+});
+test("reconciliation when starts are disabled preserves owner and branch scope before querying", async () => {
+  let queries = 0, confirms = 0;
+  const service = new PaymentsService({
+    latest: async (id, ownerId, branches) => {
+      assert.equal(id, "invoice");
+      if ((ownerId && ownerId !== "owner") || (branches && !branches.includes("main"))) {
+        throw Object.assign(new Error("Not found"), { status: 404 });
+      }
+      return attempt;
+    },
+    confirm: async () => { confirms++; return { RspCode: "00" }; },
+  }, { enabled: () => false, canSettle: () => true, query: async () => { queries++; return gateway.verify(signed(params)); } });
+  for (const actor of [{ sub: "outsider", role: "owner" }, { sub: "staff", role: "staff", branchIds: ["other"] }]) {
+    await assert.rejects(service.reconcile(actor, "invoice", "127.0.0.1"), { status: 404 });
+  }
+  assert.equal(queries, 0); assert.equal(confirms, 0);
+  for (const actor of [{ sub: "owner", role: "owner" }, { sub: "staff", role: "staff", branchIds: ["main"] }]) {
+    await service.reconcile(actor, "invoice", "127.0.0.1");
+  }
+  assert.equal(queries, 2); assert.equal(confirms, 2);
+});
 test("querydr authenticates response and leaves nonterminal results unresolved", async () => {
   const original = globalThis.fetch;
   const fields = ["vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message", "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode", "vnp_PayDate", "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus", "vnp_OrderInfo", "vnp_PromotionCode", "vnp_PromotionAmount"];
@@ -59,6 +108,8 @@ test("querydr authenticates response and leaves nonterminal results unresolved",
   };
   try {
     assert.equal((await gateway.query(attempt, "127.0.0.1")).success, true);
+    const stopped = new VnpaySandboxGateway({ tmnCode: "TESTCODE", hashSecret: secret, returnUrl: "", active: false });
+    assert.equal((await stopped.query(attempt, "127.0.0.1")).success, true);
     status = "01"; assert.equal(await gateway.query(attempt, "127.0.0.1"), null);
     status = "02"; assert.equal((await gateway.query(attempt, "127.0.0.1")).success, false);
     tamper = true; await assert.rejects(gateway.query(attempt, "127.0.0.1"), { status: 502 });

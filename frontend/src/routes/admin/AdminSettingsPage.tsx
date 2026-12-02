@@ -1,10 +1,18 @@
-import { Building, Clock, Database, Phone, ShieldCheck } from "lucide-react";
+import { Database, ShieldCheck } from "lucide-react";
 import { AdminLayout } from "../../components/layout/admin/AdminLayout";
 import { useDashboard } from '../../services/useDashboard';
 import { QueryStatus } from '../../components/ui/QueryStatus';
+import { useSession } from '../../store/SessionContext';
+import { useBranchList } from '../../services/useBranches';
+import { BranchInfoPanel } from './BranchInfoPanel';
+import { BranchManagementPanel } from './BranchManagementPanel';
+import { PasswordChangePanel } from './PasswordChangePanel';
 
 export function AdminSettingsPage() {
   const { core, clinic, summary } = useDashboard();
+  const canManageBranches = useSession().can('branch.manage');
+  // One branch query for both panels, so an edit in the management panel also updates the read-only view.
+  const branches = useBranchList({ includeInactive: canManageBranches });
   const metrics = [
     ["Chủ nuôi", summary.totals.owners ?? '—'],
     ["Thú cưng", summary.totals.pets ?? '—'],
@@ -18,18 +26,8 @@ export function AdminSettingsPage() {
       <QueryStatus label="thú cưng và lưu trú" query={core} />
       <QueryStatus label="lịch khám và bệnh án" query={clinic} />
       <div className="grid gap-6 lg:grid-cols-2">
-        <section className="rounded-lg border border-slate-200 bg-white p-6">
-          <h2 className="mb-2 flex items-center gap-2 text-lg font-semibold text-slate-900"><Building size={20} className="text-primary" /> Thông tin cơ sở minh họa</h2>
-          <p className="mb-5 text-xs text-slate-500">Các thông tin dưới đây chưa được kết nối với cấu hình vận hành của cửa hàng.</p>
-          <dl className="space-y-4 text-sm">
-            <div><dt className="text-xs font-semibold text-slate-500">Tên cơ sở</dt><dd className="mt-1 font-medium text-slate-900">Nippon Pet Care</dd></div>
-            <div><dt className="text-xs font-semibold text-slate-500">Địa chỉ</dt><dd className="mt-1 text-slate-700">18 Phạm Hùng, Mỹ Đình 2, Nam Từ Liêm, Hà Nội</dd></div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div><dt className="text-xs font-semibold text-slate-500">Hotline</dt><dd className="mt-1 flex items-center gap-1.5 font-medium text-primary"><Phone size={14} /> 1900 6868</dd></div>
-              <div><dt className="text-xs font-semibold text-slate-500">Giờ làm việc</dt><dd className="mt-1 flex items-center gap-1.5 text-slate-700"><Clock size={14} /> 08:00 - 20:00</dd></div>
-            </div>
-          </dl>
-        </section>
+        <BranchInfoPanel query={branches} />
+        <PasswordChangePanel />
 
         <section className="rounded-lg border border-slate-200 bg-white p-6 lg:col-span-2">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
@@ -49,6 +47,7 @@ export function AdminSettingsPage() {
           </div>
           <p className="mt-4 text-xs leading-5 text-slate-500">Việc reset hoặc seed dữ liệu chỉ được thực hiện bằng lệnh quản trị ở backend, không thao tác từ trình duyệt.</p>
         </section>
+        {canManageBranches && <BranchManagementPanel query={branches} />}
       </div>
     </AdminLayout>
   );

@@ -1,6 +1,6 @@
 # Yêu cầu chức năng và phi chức năng pha 2
 
-Ngày xác định: 13/10/2026; cập nhật định lượng: 14/10/2026. Phạm vi: Pet-healthcare, một người triển khai trước mốc H, hai thành viên nhận việc sau H. Đây là bộ yêu cầu đề xuất để nghiệm thu, không phải kết quả đạt hoặc xác nhận production. [Phụ lục định lượng 07](07-benchmark-protocol.md) quy định ngưỡng, mẫu, thời lượng và cách đánh giá cho từng NFR01–NFR12; áp dụng cùng bảng dưới đây.
+Phạm vi: hành vi ứng dụng và ranh giới ba service hiện tại. FR là yêu cầu chức năng; NFR gồm invariant bắt buộc và mục tiêu cần đo. Bảng này không chứng nhận một checkout đã đạt các ngưỡng. [Giao thức đo](07-benchmark-protocol.md) quy định policy, mẫu và cách đánh giá.
 
 ## 1. Mục tiêu và ranh giới
 
@@ -14,14 +14,14 @@ Pha 2 giữ đầy đủ nghiệp vụ đang có, chuyển quyền sở hữu v�
 
 Các tác nhân: chủ nuôi, nhân viên, bác sĩ, quản trị viên. Ma trận quyền lấy theo API baseline và các test hiện có; tên vai trò không tự cấp thêm quyền. Công cụ vận hành phục vụ người triển khai, không phải service nghiệp vụ thứ tư.
 
-Mức ưu tiên: **Bắt buộc** là điều kiện nghiệm thu tính đúng đắn và bàn giao; **Mục tiêu đo** là ngưỡng hiệu năng đề xuất cần kiểm chứng ở P8. Không dùng kết quả correctness để thay thế benchmark.
+Mức ưu tiên: **Bắt buộc** là điều kiện nghiệm thu tính đúng đắn và vận hành; **Mục tiêu đo** là ngưỡng hiệu năng đề xuất cần kiểm chứng ở P8. Không dùng kết quả correctness để thay thế benchmark.
 
 ## 2. Yêu cầu chức năng
 
 | Mã   | Yêu cầu bắt buộc                                                                                                  | Chủ sở hữu                           | Tiêu chí nghiệm thu chính                                                                                                                                                                                                                                                                    |
 | ---- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FR01 | Đăng ký/đăng nhập, xem và cập nhật hồ sơ, đổi mật khẩu, kích hoạt tài khoản khách tại quầy theo chức năng hiện có | Core                                 | Credentials hợp lệ đăng nhập được; input sai bị từ chối; đổi mật khẩu phải xác minh mật khẩu hiện tại; activation dùng một lần, có hạn/revoke và giữ nguyên ownerId cùng dữ liệu liên quan. API đổi mật khẩu hiện có là phạm vi tối thiểu; không coi màn hình đổi mật khẩu admin đã tồn tại. |
-| FR02 | Quản lý chủ nuôi và thú cưng, tìm kiếm/tra cứu; giữ QR và báo cáo tìm thấy thú cưng hiện có                       | Core                                 | Chủ nuôi chỉ thao tác dữ liệu được phép; thông tin công khai qua QR đúng cấu hình riêng tư; retry báo cáo không nhân đôi tác dụng; dữ liệu cũ vẫn tra cứu được.                                                                                                                              |
+| FR02 | Quản lý chủ nuôi và thú cưng, tìm kiếm/tra cứu; giữ QR và báo cáo tìm thấy thú cưng hiện có                       | Core                                 | Chủ nuôi chỉ thao tác dữ liệu được phép; thông tin công khai qua QR đúng cấu hình riêng tư; báo cứu hộ cùng pet và số điện thoại người báo trong 10 phút được gộp; dữ liệu cũ vẫn tra cứu được.                                                                                                                              |
 | FR03 | Đặt, xem, lọc, đổi lịch, hủy và xử lý trạng thái lịch khám/Spa; xem lịch sử và undo trong điều kiện được phép     | Clinic                               | Khám và Spa dùng chung kiểm tra slot pet/ngày/giờ; hai request tranh cùng slot chỉ một thành công, request xung đột nhận 409; revision cũ không ghi đè cập nhật mới; mọi chuyển trạng thái tuân theo baseline.                                                                               |
 | FR04 | Lập và tra cứu bệnh án, quản lý ảnh y tế theo quyền hiện có                                                       | Clinic                               | Tạo bệnh án gắn lịch và hoàn tất lịch là một thao tác atomic; lỗi giữa chừng không để lại một nửa kết quả; chủ nuôi không thấy internalNote; ảnh truy cập được qua các replica.                                                                                                              |
 | FR05 | Quản lý đặt hotel, trạng thái lưu trú, ghi chú chăm sóc và checkout                                               | Core                                 | Giữ giá/quy tắc chuyển trạng thái, quyền xem ghi chú và điều kiện thanh toán khi checkout; lịch sử cũ giữ đúng.                                                                                                                                                                              |
@@ -48,9 +48,9 @@ FR01–FR06, FR08–FR09 chủ yếu là bảo toàn nghiệp vụ baseline khi 
 | NFR09 | Khả năng quan sát và vận hành — Bắt buộc                                  | Theo dõi được request→operation/event qua ID; có latency/error, CPU/RAM, pool/lock wait, outbox age, queue/retry/DLQ và operation pending. Liveness/readiness phân biệt rõ; own DB/migration quyết định readiness, broker lỗi không tự làm mọi API unready. Shutdown không ACK trước commit; restart không tự seed/reset.                                                                                                                                                       |
 | NFR10 | Tương thích và trải nghiệm — Bắt buộc                                     | Giữ URL/JSON/status/quyền baseline, trừ thay đổi additive đã cập nhật đồng thời API, frontend và test. Ngày nghiệp vụ theo Asia/Ho_Chi_Minh, tiền theo quy tắc VND hiện có. Không mất chức năng, phiên đăng nhập hoặc dữ liệu do chuyển trang/retry; trạng thái pending/lỗi một phần phải phân biệt được.                                                                                                                                                                       |
 | NFR11 | Bảo toàn và khôi phục dữ liệu — Bắt buộc trên rehearsal                   | Migration dữ liệu thử giữ ID, quan hệ, timestamp, revision, trạng thái đọc và tổng tiền; đối chiếu row/hash/tổng theo nghiệp vụ. Backup phải restore thành công sang DB riêng. Kiểm rollback trước mở ghi và quy trình forward-fix sau mở ghi; không coi restore snapshot cũ là rollback an toàn khi đã phát sinh dữ liệu mới.                                                                                                                                                  |
-| NFR12 | Khả năng bảo trì và tái hiện — Bắt buộc                                   | Ba service build/start độc lập từ hướng dẫn và env mẫu; public/internal OpenAPI, event contract và migration có phiên bản. Shared package không chứa repository/Prisma/domain của service khác. Một người nhận phải tái hiện trên môi trường riêng và ghi bằng chứng mới trước khi xác nhận H hoàn tất. Lỗi/skip/known issue được công bố.                                                                                                                                      |
+| NFR12 | Khả năng bảo trì và tái hiện — Bắt buộc                                   | Ba service build/start độc lập từ hướng dẫn và env mẫu; public/internal OpenAPI, event contract và migration có phiên bản. Shared package không chứa repository/Prisma/domain của service khác. Việc phân phối source phải có manifest/hash và hướng dẫn dựng môi trường độc lập. Lỗi/skip/known issue được công bố.                                                                                                                                      |
 
-Các ngưỡng p95 và hệ số 1,2 kế thừa tài liệu 04; p99, sample size, completion, terminal/recovery và gate generator được chốt bổ sung ngày 14/10 trong tài liệu 07 trước khi chạy Kaggle. Chưa có số đo xác nhận đạt. Chỉ hiệu chỉnh có lý do và ghi quyết định trước matrix nghiệm thu mới; không nới ngưỡng vì kết quả không đạt. Correctness, quyền và bảo toàn dữ liệu không được nới.
+Các ngưỡng là mục tiêu kiểm chứng theo tài liệu 07, không phải số đo của môi trường hiện tại. Khi thay đổi policy phải ghi lý do trước phép đo mới; không nới invariant, quyền hoặc bảo toàn dữ liệu để hợp thức hóa kết quả.
 
 Không đặt SLA 99,9% hay RTO/RPO sản xuất cho stack một máy. Recovery thử: consumer outage 60s, đầu vào≤5 event/s và tối đa300 event, nhận đủ≤120s sau restart, 0 tác dụng trùng. Restore rehearsal mục tiêu≤600s trên dataset≤100.000 row/model; không diễn giải thành RTO production. B3 có mục tiêu throughput hợp lệ≥1,3×B1 với tài nguyên tăng được công bố; Kaggle chưa cưỡng chế quota B2/B3 nên chưa nghiệm thu chỉ tiêu này.
 
@@ -58,33 +58,24 @@ Không đặt SLA 99,9% hay RTO/RPO sản xuất cho stack một máy. Recovery 
 
 - Giữ React/TypeScript/Express/Prisma/PostgreSQL; ba service Core, Clinic & Scheduling, Notification trong mono-repo. RabbitMQ phục vụ sự kiện, Redis phục vụ limiter chung; đây là hạ tầng, không phải service nghiệp vụ mới.
 - Có thể dùng một PostgreSQL server chứa ba DB/role cho local. Phải công bố việc chia sẻ CPU/IO và điểm lỗi server; không mô tả là ba DB server độc lập.
-- Triển khai tuần tự các chặng P0–P7 trước mốc H; bàn giao công việc nhóm sau khi các thành viên tái hiện được trên môi trường độc lập. Không dùng thời hạn một tháng để giảm invariant hay báo test chưa chạy là PASS.
 - Ngoài phạm vi chính: Spring Boot, Identity/Reporting service thứ tư, Kubernetes/HA đa vùng, refresh-token/thu hồi token tức thì như tính năng mới, WebSocket/SSE bắt buộc, email/SMS hoặc ngân hàng thật, thiết kế lại toàn bộ UI, module kho thuốc/nhân sự và reverse migration sau cutover chưa được kiểm chứng.
 - Live cutover là hành động riêng cần môi trường đích và phạm vi được chỉ định. Các thao tác tài khoản đã được người dùng cho phép trên DB Docker không thay thế quyền thực hiện migration/cutover toàn hệ thống.
 
 ## 5. Ma trận kiểm chứng và cách đánh giá
 
-| Nhóm yêu cầu                         | Kịch bản trong tài liệu 04                         | Chặng       |
-| ------------------------------------ | -------------------------------------------------- | ----------- |
-| FR01–FR02; NFR04                     | T01–T05, T32                                       | P2/P3/P6/P7 |
-| FR03–FR04; NFR01                     | T06–T09, T16–T20, T31                              | P1/P3/P4    |
-| FR05–FR07; NFR03                     | T09, T16–T21, T27, T33                             | P4/P5/P7    |
-| FR08; NFR02                          | T10–T15, T32, T34                                  | P2/P6/P7    |
-| FR09–FR10; NFR10                     | T22–T27, T31                                       | P3/P5       |
-| NFR05–NFR06, NFR08–NFR09             | T03–T04, T11, T28–T29, T34                         | P1/P6/P7/P8 |
-| NFR11–NFR12                          | T30, clean setup và checklist H                    | P7/H        |
-| NFR07 và phần định lượng NFR06/NFR08 | B0/B1/B2/B3 và workload auth/read/clinic/common-IP | P8          |
+| Yêu cầu | Lệnh/tham chiếu kiểm hiện tại |
+| --- | --- |
+| FR01–FR02, NFR04 | `npm run arch:check` (permission/current scope), [resilience](../deploy/phase2/resilience-runtime.md) |
+| FR03–FR04, NFR01 | `npm run phase2:test:clinic`, [invariant I01–I12](02-contracts-and-consistency.md) |
+| FR05–FR07, NFR03 | `npm run phase2:test:billing`, `npm run test:unit -w backend` |
+| FR08, NFR02 | `npm run phase2:test:integration`, `npm run phase2:test:notification` |
+| FR09–FR10, NFR10 | `npm run phase2:test:e2e`, [frontend runbook](../deploy/phase2/frontend-runtime.md) |
+| NFR05–NFR06, NFR08–NFR09 | Boundaries, [resilience](../deploy/phase2/resilience-runtime.md), [observability](../docs/phase2-architecture/10-observability.md) |
+| NFR11–NFR12 | `npm run phase2:test:migration`, [source manifest](../deploy/phase2/handoff-runtime.md) |
+| NFR07 và lợi ích scale/load isolation | [Protocol](07-benchmark-protocol.md), [load runner VM](../deploy/vm/README.md) |
 
-Nghiệm thu chức năng bằng hành trình UI thật kết hợp API/DB; concurrency bằng PostgreSQL thật với barrier; sự kiện bằng broker thật. Mocks chỉ hỗ trợ unit/UI isolation, không thay thế bằng chứng transaction hay chịu lỗi.
+Concurrency phải kiểm bằng PostgreSQL thật; sự kiện bằng broker thật. Unit/mock hoặc UI isolation không thay thế bằng chứng giao dịch hay chịu lỗi. Một lượt screening không nghiệm thu năng lực đáp ứng. Đối chiếu hướng dẫn và dependency trước khi chạy ở [kiểm chứng/cutover](04-validation-and-cutover.md).
 
-Benchmark so sánh B0 baseline, B1 ba service/một Clinic, B2 nhiều Clinic cùng tổng tài nguyên và B3 tăng tài nguyên riêng Clinic. Cùng fixture/workload; warmup ít nhất 2 phút, steady ít nhất 5 phút và ít nhất 3 lượt lặp mỗi cấu hình. Lượt ngắn hơn ghi là screening. Báo p50/p95/p99, throughput hoàn thành nghiệp vụ, 4xx dự kiến/429/503/timeout, tài nguyên, pool/lock và notification lag. Manifest phải có source SHA/dirty hash, phiên bản, cấu hình, seed và raw results; không kèm secret.
+## 6. Hành vi đa chi nhánh
 
-## 6. Trạng thái đối chiếu ngày 14/10/2026
-
-Theo [STATUS](STATUS.md), P0–P7 đã có bằng chứng trên stack thử riêng: 73 integration groups, 18 real E2E cùng các kiểm tra unit/contract/UI ở những mốc source đã ghi trong evidence. Lượt soạn yêu cầu này chỉ đọc tài liệu/code và kiểm liên kết; không chạy lại các suite đó và không chứng nhận toàn bộ checkout hiện tại bằng kết quả lịch sử.
-
-H vẫn IN_PROGRESS vì chưa có tiếp nhận độc lập; P8 có screening local nhiều owner, chưa benchmark nghiệm thu. NFR07, hệ số cách ly tải và năng lực phục vụ chưa được nghiệm thu. Notebook Kaggle mới và policy định lượng đã được xây; chưa có kết quả chạy trên Kaggle. Native Windows exit 3221226505 là known issue chưa chốt nguyên nhân; Node 24.16.0 đã qua screening/hồi quy local. Mỗi gói H có hash/phạm vi riêng, không lấy kết quả của archive cũ chứng minh source mới.
-
-Root Compose là cấu hình chuyển tiếp; overlay `docker-compose.phase2.yml` đã kiểm đủ ba service trên project thử riêng. Điều đó chưa xác nhận live cutover; đăng nhập admin trên DB đang dùng không thay thế bằng chứng chuyển dữ liệu.
-
-Nguồn thiết kế: [kiến trúc](01-architecture.md), [contract và I01–I12](02-contracts-and-consistency.md), [lộ trình](03-delivery-plan.md), [test/benchmark/cutover](04-validation-and-cutover.md), [bàn giao H](HANDOFF.md). Nếu đổi phạm vi hoặc tiêu chí, cập nhật tài liệu liên quan cùng quyết định và bằng chứng; không tự thay thiết kế bằng bảng yêu cầu này.
+Danh mục chi nhánh, staff/doctor branch scope, capacity theo chi nhánh và toàn vẹn slot pet/bác sĩ toàn chuỗi nằm ở [mô tả chức năng hiện hành](../docs/phase2-architecture/11-application-behavior.md). Chi nhánh dùng chung deployment; không có DB/tenant riêng từng chi nhánh.

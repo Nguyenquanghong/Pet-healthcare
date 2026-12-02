@@ -20,6 +20,9 @@ import { InvoiceIssueForm } from "./InvoiceIssueForm";
 import { useSession } from "../../store/SessionContext";
 import { useSearchParams } from "react-router-dom";
 import { formatDate, formatDateTime } from "../../utils/date";
+import { branchName, useBranches } from "../../services/useBranches";
+import { MAIN_BRANCH_ID } from "../../types/branch";
+import { BranchBadge, BranchFilter } from "../../components/ui/BranchSelect";
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = { cash: "Tiền mặt", bank_transfer: "Chuyển khoản", credit_card: "Thẻ", qr_code: "QR", vnpay: "VNPay" };
 
@@ -36,7 +39,7 @@ const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
 };
 
 type PaymentEvent = { id: string; action: string; fromStatus: string; toStatus: string;
-  actorName: string; actorRole: string; reason: string | null; reference: string | null; createdAt: string };
+  actorId: string; actorName: string; actorRole: string; reason: string | null; reference: string | null; createdAt: string };
 
 export function AdminBillingPage() {
   const canCollect = useSession().can("billing.manage");
@@ -47,11 +50,14 @@ export function AdminBillingPage() {
 
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [branchFilter, setBranchFilter] = useState("all");
+  const { branches, records: branchRecords } = useBranches();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
   const [historyError, setHistoryError] = useState("");
-  const list = usePagedList<Invoice>("/invoices", { q: searchQuery, status: statusFilter });
+  const list = usePagedList<Invoice>("/invoices", { q: searchQuery, status: statusFilter, branchId: branchFilter });
+  // The lookup of one service's invoice (from the appointment or stay page) ignores the branch filter.
   const lookup = usePagedList<Invoice>("/invoices", {
     appointmentId: initialAppointmentId ?? undefined,
     bookingId: initialAppointmentId ? undefined : initialHotelBookingId ?? undefined,
@@ -63,6 +69,9 @@ export function AdminBillingPage() {
   const [paymentInvoice, setPaymentInvoice] = useState<Invoice | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [paymentError, setPaymentError] = useState("");
+  // FRONT-RECONCILE-HIDDEN (review 02/12): a reconcile is started from the list, so its failure is shown there, not in
+  // the payment dialog (closed at that moment).
+  const [reconcileError, setReconcileError] = useState<{ invoiceCode: string; message: string } | null>(null);
   const [paying, setPaying] = useState(false);
   const [rejectInvoice, setRejectInvoice] = useState<Invoice | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -130,6 +139,7 @@ export function AdminBillingPage() {
         </div>
       </div>
       {loadError && <p role="alert" className="mb-4 text-rose-700">{loadError}</p>}
+      {reconcileError && <p role="alert" className="mb-4 text-rose-700">Chưa đối soát được VNPay cho hóa đơn {reconcileError.invoiceCode}: <span>{reconcileError.message}</span>. Hãy thử lại sau.</p>}
       {loading && <p role="status" className="mb-4">Đang tải hóa đơn...</p>}
       {initialSourceKey && lookup.loading && <p role="status">Đang kiểm tra hóa đơn của dịch vụ...</p>}
       {initialSourceKey && lookup.error && <p role="alert" className="mb-4 text-rose-700">Chưa kiểm tra được hóa đơn của dịch vụ. <button className="underline" onClick={() => void lookup.reload()}>Thử lại</button></p>}
@@ -205,7 +215,8 @@ export function AdminBillingPage() {
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BranchFilter id="invoice-branch-filter" branches={branches} value={branchFilter} onChange={setBranchFilter} />
           {(["all", "paid", "unpaid"] as const).map((st) => (
             <button
               key={st}
@@ -262,6 +273,7 @@ export function AdminBillingPage() {
 
                     <td className="px-5 py-4 whitespace-nowrap text-xs font-semibold text-slate-700">
                       {inv.type === "appointment" ? "🏥 Dịch vụ khám" : "🏨 Lưu trú Khách sạn"}
+                      {" "}<BranchBadge name={branchName(branches, inv.branchId)} />
                     </td>
 
                     <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-600">
@@ -289,11 +301,11 @@ export function AdminBillingPage() {
                       <div className="flex items-center justify-end gap-1.5">
                         {canCollect && currentStatus === "unpaid" && inv.transferReviewStatus === "pending" && <button className="rounded-lg border px-2.5 py-1.5 text-xs" disabled={paying} onClick={() => { setRejectInvoice(inv); setRejectReason(""); setPaymentError(""); }}>Chưa nhận được tiền</button>}
                         {currentStatus === "unpaid" && inv.paymentChannel === "online" && <button disabled={paying} className="rounded-lg border px-2.5 py-1.5 text-xs" onClick={async () => {
-                          setPaying(true);
+                          setPaying(true); setReconcileError(null);
                           try {
                             const result = await apiClient.post<{ message: string }>(`/payments/${inv.id}/reconcile`);
                             toast(result.message); await loadInvoices();
-                          } catch (reason) { setPaymentError(reason instanceof Error ? reason.message : "Không thể đối soát VNPay."); }
+                          } catch (reason) { setReconcileError({ invoiceCode: inv.invoiceCode, message: reason instanceof Error ? reason.message : "Không thể đối soát VNPay." }); }
                           finally { setPaying(false); }
                         }}>Đối soát VNPay</button>}
                         <button
@@ -366,10 +378,16 @@ export function AdminBillingPage() {
                   <p className="text-xs text-slate-500 font-semibold mt-0.5">
                     Bệnh viện Thú y & Khách sạn Thú cưng Nhật Bản
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    18 Phạm Hùng, Phường Mỹ Đình 2, Nam Từ Liêm, Hà Nội
-                  </p>
-                  <p className="text-xs text-slate-500">Hotline: 1900 6868 &bull; Website: niponeto.vn</p>
+                  {/* FRONT-INVOICE-BRANCH (review 02/12): the issuing branch's own name, address and phone, never a fixed one. */}
+                  {(() => {
+                    const issuer = branchRecords.find(branch => branch.id === (selectedInvoice.branchId ?? MAIN_BRANCH_ID));
+                    const name = issuer?.name ?? branchName(branches, selectedInvoice.branchId);
+                    return <>
+                      {name && <p className="text-xs font-semibold text-slate-700 mt-1">{name}</p>}
+                      {issuer?.address && <p className="text-xs text-slate-500">{issuer.address}</p>}
+                      {issuer?.phone && <p className="text-xs text-slate-500">Hotline: {issuer.phone}</p>}
+                    </>;
+                  })()}
                 </div>
 
                 <div className="text-right">
@@ -473,7 +491,7 @@ export function AdminBillingPage() {
                 <ol className="mt-2 space-y-2">{paymentEvents.map(event => <li key={event.id} className="border-t pt-2 text-sm">
                   <strong>{event.action === "payment_confirmed" ? "Đã xác nhận thu tiền" : event.action === "transfer_reported" ? "Khách báo đã chuyển khoản" : "Nhân viên yêu cầu kiểm tra lại"}</strong>
                   <p>{event.actorName} ({event.actorRole}) · {formatDateTime(event.createdAt)}</p>
-                  {event.reference && <p>Mã khách báo: {event.reference}</p>}
+                  {event.reference && <p>{event.actorId === "system:vnpay" ? "Mã giao dịch VNPay" : "Mã khách báo"}: {event.reference}</p>}
                   {event.reason && <p>Lý do: {event.reason}</p>}
                 </li>)}</ol>
               </section>

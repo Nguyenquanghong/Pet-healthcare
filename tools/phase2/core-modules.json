@@ -27,15 +27,19 @@
         "application/ports/owners",
         "application/ports/pets",
         "application/ports/directory",
+        "application/ports/branches",
         "application/services/owners",
         "application/services/pets",
         "application/services/directoryAuthorization",
+        "application/services/branches",
         "infrastructure/persistence/ownerRepository",
         "infrastructure/persistence/petRepository",
         "infrastructure/persistence/directoryRepository",
+        "infrastructure/persistence/branchRepository",
         "infrastructure/security/qrToken",
         "routes/owners",
         "routes/pets",
+        "routes/branches",
         "routes/internal/directory"
       ]
     },
@@ -99,6 +103,7 @@
         "domain/error",
         "domain/validation",
         "domain/authorization",
+        "domain/branchScope",
         "lib/prisma",
         "lib/version",
         "lib/shutdown",
@@ -179,7 +184,9 @@
     ],
     "directory": [
       "pet",
-      "pets"
+      "pets",
+      "branch",
+      "branches"
     ],
     "hotel": [
       "hotelBooking",
@@ -271,6 +278,11 @@
       "from": "rescue",
       "to": "identity",
       "note": "publicRescueRepository.findEnabledPetWithOwner reads user through the relation Pet.owner (include: { owner: true } on pet.findFirst), for the owner contact shown on the public rescue page (K4 Q6: found by the reader of nested relations)"
+    },
+    {
+      "from": "directory",
+      "to": "hotel",
+      "note": "M1: branchRepository creates the default hotel_room_capacity rows of a new branch in the same transaction"
     }
   ]
 }

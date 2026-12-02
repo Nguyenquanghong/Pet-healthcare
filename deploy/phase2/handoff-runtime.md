@@ -1,57 +1,54 @@
-# H — Đóng gói và kiểm bản source để tiếp nhận
+# Đóng gói source có hash và kiểm bản giải nén
 
-Không commit/push hoặc gửi source cho người khác bằng các lệnh này. Gói dùng dirty
-workspace được review với SHA256; HEAD gốc không chứa mọi thay đổi pha 2. Chỉ Core,
-Clinic & Scheduling và Notification, không thêm service. Đọc
-[receiver start](../../phase2-plan/RECEIVER-START.md) sau giải nén.
+Công cụ đóng gói source hiện tại bằng manifest SHA256 và receipt, phục vụ tái hiện build/test. Hướng dẫn chạy ứng dụng: [HUONG_DAN_CHAY](../../HUONG_DAN_CHAY.md); ma trận kiểm: [validation](../../phase2-plan/04-validation-and-cutover.md). Gói có thể chứa thay đổi chưa commit, nên HEAD một mình không xác định toàn bộ source.
+
+## Tạo và kiểm gói
+
+Từ root repo đã cài dependency:
 
 ```powershell
 npm run phase2:test:source
 npm run phase2:handoff:package
-# Chỉ giải nén/kiểm checksum, không cài thêm dependencies hoặc chứng nhận runtime:
+# Chỉ kiểm hash/archive và giải nén:
 npm run phase2:handoff:integrity -- test-results/phase2/handoff-<UUID>/receipt.json
-# Dùng đúng receipt.json được lệnh trên trả về; stack thử phải đang chạy.
+# Kiểm cài/build/runtime trên bản giải nén, cần hạ tầng thử đã chạy:
 npm run phase2:up
 npm run phase2:handoff:verify -- test-results/phase2/handoff-<UUID>/receipt.json
 ```
 
-Package tạo source staging, manifest từng path/size/SHA256 và .tgz trong ignored
-test-results/phase2. SHA archive phải khớp receipt trước giải nén. Verify tạo một
-thư mục mới ngoài checkout trong OS temp, không .git và không copy dependencies,
-dist, generated client, env, keys, dumps, uploads hoặc raw test artifacts. Giữ
-files nền người dùng mà code cần và ghi rõ chúng trong receipt. Gói mới gồm hai
-Dockerfile, hai file Compose local, helper Docker và notebook `benchmarks/phase2`.
-Notebook/PCN Kaggle và plan ZIP cũ không thuộc gói; fixtureData dùng bởi unit được
-giữ. Không xóa hoặc sửa các file gốc bị loại. Những file baseline được sửa có chủ
-đích sau checkpoint được pin cả hash cũ/mới và lý do trong
-`phase2-plan/evidence/baseline-revisions.json`; drift ngoài các byte đã review vẫn
-bị từ chối, không thay hash baseline lịch sử.
+Dùng đúng receipt.json của lần package. Artifact nằm trong test-results/phase2/handoff-<UUID>: source staging, pet-healthcare-phase2-source.tgz và receipt.json. Archive hash phải khớp trước khi giải nén; bản giải nén mới phải khớp sourceHash/manifestHash và danh sách path/size/hash.
 
-Tài liệu phase2-plan/_.md, evidence/_.md và deploy/phase2/_.md có exception rõ
-trong .gitignore để machine-local exclude _.md không làm mất runbook/checkpoint.
-Không sửa .git/info/exclude của người dùng. Stage kiểm source bytes khớp manifest;
-receiver kiểm cả file thiếu/đổi, path traversal và source/env mới không ghi nhận.
-Output npm/Prisma/build/log chỉ được phép ở các thư mục generated/ignored.
+[stage-source.mjs](../../tools/phase2/stage-source.mjs) đọc [original-local-baseline.json](../../phase2-plan/evidence/original-local-baseline.json) và [baseline-revisions.json](../../phase2-plan/evidence/baseline-revisions.json) cho metadata nguồn máy đọc. Baseline nguyên gốc và revision đã review được phân biệt; không lấy Markdown nhật ký làm đầu vào công cụ. [source-provenance.mjs](../../tools/phase2/source-provenance.mjs) định nghĩa chính xác root/file được đưa vào gói và các path bị loại.
 
-Runner cài npm ci, npm test, build ba service, Chromium, Windows Nginx riêng;
-chạy phase2:verify (contracts, boundaries, P1–P7 và real E2E), 9 UI intercept và
-documentation links. Kiểm source hash lại sau chạy. Nginx cache zip pin được so
-hash rồi giải nén mới, không mượn executable từ checkout gốc. Profile .env không
-được copy; test DB/broker/Redis và ephemeral keys do harness tự cấp.
+Gói không mang .git, node_modules, generated client/dist, env thật, keys, DB/dump, uploads hoặc raw test artifacts. Manifest ghi source/provenance và file bị bỏ; không giả định mọi file trên ổ đĩa đều thuộc gói.
 
-P7 lấy verified source manifest nếu không có .git; không vô tình dùng Git cha.
-Snapshot ghi HEAD/dirty hashes nguồn và bundle/manifest hash. Có manifest mà source
-đã đổi phải FAIL, không fallback Git hoặc cập nhật hash để dùng test evidence cũ.
-Đây là checksum so receipt, không chữ ký số.
+## Kiểm thủ công sau giải nén
 
-Verify giữ log/raw artifacts/thư mục temp khi PASS hoặc FAIL, ghi từng command/exit/
-duration trong verification-UUID.json cạnh receipt. Cuối lượt guard exact3 và stop
-stack thử, giữ DB/role/row/queue/volumes. Không automatic retry/skip/per-case restart
-để che lỗi native; nếu FAIL, sửa đúng lỗi rồi tạo gói/source hash mới.
+Cần Node 24/npm 11, tar, Docker/Compose Linux containers, Chromium Playwright và nginx. Giải nén vào thư mục mới. Chạy checksum trước và sau kiểm; không cần .git hoặc dependencies của checkout gốc.
 
-Chạy ngoài checkout trên cùng Windows host chứng minh gói tự chứa source và hướng
-dẫn cài đặt; vẫn dùng cùng Docker test volumes. Nó không thay thế máy khác, remote
-CI hoặc người nhận độc lập. WSL hiện chỉ có docker-desktop nội bộ, không cài thêm
-distro hoặc thay Docker settings trong H. Các mốc local/độc lập được ghi riêng ở
-[report H](../../phase2-plan/evidence/handoff-report.md) và
-[STATUS](../../phase2-plan/STATUS.md).
+```powershell
+node tools/phase2/check-handoff.mjs . <sourceHash-trong-receipt>
+npm ci
+npm run phase2:build
+npm exec -- playwright install chromium
+# Windows; Linux dùng nginx đã cài:
+npm run phase2:prepare:nginx
+npm run phase2:up
+npm test
+npm run phase2:verify
+npm run build -w frontend
+npm run phase2:test:notification-ui
+node tools/phase2/check-document-links.mjs
+node tools/phase2/check-handoff.mjs . <sourceHash-trong-receipt>
+docker compose -f deploy/phase2/compose.test.yml stop
+```
+
+Suite dùng project thử riêng, marker và fixture; không mang context/credential/rows của máy gửi sang DB khác. Build/test ghi output vào thư mục generated/ignored được phép; source thay đổi làm kiểm hash thất bại.
+
+## Cách đọc kết quả
+
+Verifier giữ thư mục giải nén và log khi PASS/FAIL, ghi từng command/exit/duration vào verification-UUID.json cạnh receipt. Nginx Windows được pin/hash và giải nén riêng. Nếu có manifest, provenance phải lấy từ manifest đã kiểm; không fallback Git của thư mục cha.
+
+Chạy trên thư mục mới của cùng host chỉ chứng minh tái hiện trong phạm vi host/hạ tầng đó. Nó chưa thay thế clone trên máy khác hoặc người vận hành độc lập. Hash chứng minh tính toàn vẹn so với receipt, không phải chữ ký số hay chứng nhận bảo mật.
+
+Nếu đổi source/config sau khi package, tạo gói và kết quả kiểm mới. Không sửa hash để gán một lượt test cũ cho source đã đổi. Khi suite lỗi, giữ command/exit/log và xử lý nguyên nhân; không dùng retry/skip tự động để biến lượt lỗi thành PASS.

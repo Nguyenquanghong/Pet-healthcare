@@ -42,7 +42,14 @@ const PETS = [
   { key: 'bi', owner: 'ngocmai', name: 'Bi', species: 'dog', breed: 'Golden Retriever', ageLabel: '6 tuổi', gender: 'male', weightKg: 29.8, healthStatus: 'stable', allergies: ['Phấn hoa'] },
   { key: 'tep', owner: 'ngocmai', name: 'Tép', species: 'other', breed: 'Chuột Hamster', ageLabel: '1 tuổi', gender: 'unknown', weightKg: 0.15, healthStatus: 'healthy' },
 ];
+// Branches: 'main' is created by the Core migration and only checked here; the second one is created through the
+// API (POST /branches), which adds its room capacities in the same transaction.
+export const MAIN_BRANCH = 'main';
+export const SECOND_BRANCH = { id: 'cn2', code: 'CN2', name: 'Nippon Pet Care — Chi nhánh 2', address: '25 Nguyễn Văn Linh, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh', phone: '0281234599', openingHours: '08:00 - 20:00' };
+export const SECOND_BRANCH_ROOMS = { standard: 10, deluxe: 5, vip: 2 };
 // day: offset from today in Vietnam. steps run in order; see runAppointment for what each one does.
+// Today's appointments are booked by the desk (admin): an owner cannot book a slot that has already started (CL-02),
+// and the seed may run after 08:00.
 // Exam slots are every 30 minutes from 08:00, Spa starts at 09:00, 10:30, 13:30, 15:00 and 16:30, two places each.
 const APPOINTMENTS = [
   { key: 'mochi-checkup', pet: 'mochi', type: 'general_checkup', service: 'Khám tổng quát', day: 3, time: '09:00', ownerNote: 'Bé ăn ít vài hôm nay.', steps: [] },
@@ -149,6 +156,16 @@ async function seed(db, marker, apiUrl) {
   }
   const admin = people.admin.token, doctor = people.doctor.token;
 
+  const branchIds = async () => must(await api('GET', '/branches?includeInactive=true', { token: admin }), 'read branches').items.map(b => b.id);
+  if (!(await branchIds()).includes(MAIN_BRANCH)) fail(`Branch ${MAIN_BRANCH} is missing; apply the Core migrations first.`);
+  await step('branch:' + SECOND_BRANCH.id, async () => {
+    if (!(await branchIds()).includes(SECOND_BRANCH.id)) must(await api('POST', '/branches', { token: admin, body: SECOND_BRANCH }), 'branch ' + SECOND_BRANCH.id);
+    return { id: SECOND_BRANCH.id };
+  });
+  // Fills only a capacity row that is missing (a branch created some other way); a capacity an admin changed stays.
+  for (const [roomType, capacity] of Object.entries(SECOND_BRANCH_ROOMS))
+    await db.$executeRawUnsafe('INSERT INTO hotel_room_capacity (branch_id, room_type, capacity) VALUES ($1, $2::"RoomType", $3) ON CONFLICT (branch_id, room_type) DO NOTHING', SECOND_BRANCH.id, roomType, capacity);
+
   const pets = {};
   for (const spec of PETS) {
     const { key, owner, ...fields } = spec;
@@ -159,7 +176,7 @@ async function seed(db, marker, apiUrl) {
   const staffNote = 'Dữ liệu mẫu dev-seed';
   async function runAppointment(spec) {
     let ref = await step(`appt:${spec.key}:create`, async () => {
-      const body = must(await api('POST', '/appointments', { token: ownerOf(spec.pet).token, key: `appt:${spec.key}`, body: { petId: pets[spec.pet].id, type: spec.type, serviceName: spec.service, date: dayOffset(spec.day), time: spec.time, ...(spec.ownerNote ? { ownerNote: spec.ownerNote } : {}) } }), 'appointment ' + spec.key).appointment;
+      const body = must(await api('POST', '/appointments', { token: spec.day === 0 ? admin : ownerOf(spec.pet).token, key: `appt:${spec.key}`, body: { petId: pets[spec.pet].id, type: spec.type, serviceName: spec.service, date: dayOffset(spec.day), time: spec.time, ...(spec.ownerNote ? { ownerNote: spec.ownerNote } : {}) } }), 'appointment ' + spec.key).appointment;
       return { id: body.id, rev: body.statusRevision };
     });
     for (const name of spec.steps) {
@@ -209,7 +226,7 @@ async function seed(db, marker, apiUrl) {
   const total = async path => must(await api('GET', path + (path.includes('?') ? '&' : '?') + 'pageSize=1', { token: admin }), 'read ' + path).pagination.total;
   let notifications = await total('/notifications');
   for (let i = 0; i < 20 && !notifications; i++) { await new Promise(ok => setTimeout(ok, 1000)); notifications = await total('/notifications'); }
-  const summary = { marker, pets: await total('/pets'), appointments: await total('/appointments'), hotelBookings: await total('/hotel-bookings'), invoices: await total('/invoices'), medicalRecords: await total('/medical-records'), accounts: ACCOUNTS.length, ledgerSteps: done.size, notifications: notifications > 0 ? 'present' : 'none yet' };
+  const summary = { marker, branches: (await branchIds()).length, pets: await total('/pets'), appointments: await total('/appointments'), hotelBookings: await total('/hotel-bookings'), invoices: await total('/invoices'), medicalRecords: await total('/medical-records'), accounts: ACCOUNTS.length, ledgerSteps: done.size, notifications: notifications > 0 ? 'present' : 'none yet' };
   mkdirSync(resolve(root, 'test-results/dev-seed'), { recursive: true });
   writeFileSync(credentialsFile, JSON.stringify({ marker, apiUrl, password, accounts: ACCOUNTS.map(a => ({ role: a.role, login: a.username ?? a.email })) }, null, 2), { mode: 0o600 });
   console.log(`Seeded. Sign in at ${apiUrl} with password ${password}\n  admin ${ACCOUNTS[0].username}, doctor ${ACCOUNTS[1].username}, owners ${ACCOUNTS.filter(a => a.role === 'owner').map(a => a.email).join(', ')}\n  (also in ${credentialsFile})`);

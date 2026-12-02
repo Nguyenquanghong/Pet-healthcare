@@ -7,6 +7,7 @@ import {
 } from '../../generated/client/index.js';
 import type { Actor } from '../../domain/auth.js';
 import { BusinessError } from '../../domain/error.js';
+import { branchAssignable, isBranchId } from '@nipopeto/contracts';
 import { calendarDate } from '../../domain/validation.js';
 import { appointmentDto, medicalRecordDto, medicalImageDto } from '../../application/serialize.js';
 import { UnconfiguredBlobStore, type BlobStore } from '../blob/blobStore.js';
@@ -33,7 +34,7 @@ export function query(resource: Resource, raw: Record<string, unknown>) {
   };
   const allowed =
     resource === 'appointments'
-      ? ['ownerId', 'petId', 'status', 'statusGroup', 'category', 'date', 'mode']
+      ? ['ownerId', 'petId', 'status', 'statusGroup', 'category', 'date', 'mode', 'branchId']
       : resource === 'medicalRecords'
         ? ['ownerId', 'petId']
         : ['petId'];
@@ -55,6 +56,8 @@ export function query(resource: Resource, raw: Record<string, unknown>) {
               : undefined;
     if (options && !options.includes(value)) throw new BusinessError(422, `Invalid ${k}.`);
     if (k === 'date') calendarDate(value, 'date');
+    // M1: a list filter only (never sent to Core: /appointments is deferred).
+    if (k === 'branchId' && !isBranchId(value)) throw new BusinessError(422, 'Invalid branchId.');
     result[k] = value;
   }
   return result;
@@ -92,6 +95,8 @@ type ListPlan = {
     where: { kind_id: { kind: 'pet'; id: string } };
     select: { sourceVersion: true; deletedAt: true };
   };
+  // M2.2: a scoped staff member's or doctor's branches (null = the whole chain).
+  branches: string[] | null;
 };
 type Joined = ({ petId: { in: string[] } } | { ownerId: { in: string[] } })[];
 const text = (q: Query, field: string) => ({ [field]: { contains: q.q as string, mode: 'insensitive' as const } });
@@ -106,14 +111,22 @@ function listPlan(resource: Resource, actor: Actor, raw: Record<string, unknown>
     where: { kind_id: { kind: 'pet' as const, id: q.petId as string } },
     select: { sourceVersion: true as const, deletedAt: true as const },
   };
-  return { q, ownerId, identity, scope, bounds, projectionQuery };
+  return { q, ownerId, identity, scope, bounds, projectionQuery, branches: null as string[] | null };
 }
 // The appointment predicates for both paths below; `joined` are the directory search matches (only with q).
-function appointmentPlan({ q, scope, identity, bounds }: ListPlan, actor: Actor, joined: Joined) {
+// M2.2: the requested branch within a scoped actor's branches (nothing outside them), else all of their branches.
+const branchWhere = (requested: string | undefined, branches: string[] | null) =>
+  !branches
+    ? requested
+      ? { branchId: requested }
+      : {}
+    : { branchId: requested ? (branches.includes(requested) ? requested : { in: [] as string[] }) : { in: branches } };
+function appointmentPlan({ q, scope, identity, bounds, branches }: ListPlan, actor: Actor, joined: Joined) {
   const base: Prisma.AppointmentWhereInput = {
     ...scope,
     ...identity,
     ...(q.date ? { appointmentDate: new Date(`${q.date}T00:00:00Z`) } : {}),
+    ...branchWhere(q.branchId as string | undefined, branches),
     ...(q.category ? { type: q.category === 'spa' ? { in: [...spa] } : { notIn: [...spa] } } : {}),
     ...(q.mode === 'unbilled'
       ? { status: 'completed', reservations: { none: { state: { in: ['HELD', 'INVOICED'] } } } }
@@ -225,10 +238,13 @@ async function readMedicalRecords(tx: Prisma.TransactionClient, plan: ListPlan, 
     ...bounds,
     orderBy: [{ visitDate: 'desc' }, { id: 'desc' }],
   });
+  // The record follows the pet chain-wide, but its linked appointment (notes, internal note, doctor) stays within the
+  // actor's branches, as the appointment list and the appointment routes answer.
   const appointments = await tx.appointment.findMany({
     where: {
       id: { in: records.flatMap(r => (r.appointmentId ? [r.appointmentId] : [])) },
       ...(ownerId ? { ownerId } : {}),
+      ...branchWhere(undefined, plan.branches),
     },
   });
   return { total, records, appointments };
@@ -350,6 +366,11 @@ export async function list(
   blobs: BlobStore = new UnconfiguredBlobStore(),
 ): Promise<ClinicListResult> {
   const plan = listPlan(resource, actor, raw);
+  // M2.2: a staff member or doctor may be limited to branches; Core says so before the query (deferred reads then
+  // ask Core first, and the page's other pets come from one lookup). Medical records follow the pet chain-wide; only
+  // the appointments linked to them are limited to the actor's branches.
+  if ((resource === 'appointments' || resource === 'medicalRecords') && branchAssignable(actor.role))
+    plan.branches = await directory.branchScope();
   // Search projections are predicates, never an authorization source. Scope is
   // applied to local rows before counts/pagination; page relations use Core.
   const result =

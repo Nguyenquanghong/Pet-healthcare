@@ -17,13 +17,15 @@ function vnDate(date: Date) {
 }
 export class VnpaySandboxGateway implements PaymentGateway {
   constructor(private readonly config: { tmnCode: string; hashSecret: string; returnUrl: string; active?: boolean }) {}
+  canSettle() {
+    return /^[A-Z0-9]{8}$/i.test(this.config.tmnCode) && this.config.hashSecret.length >= 16;
+  }
   enabled() {
     if (this.config.active === false) return false;
     try {
       const url = new URL(this.config.returnUrl);
       return (
-        /^[A-Z0-9]{8}$/i.test(this.config.tmnCode) &&
-        this.config.hashSecret.length >= 16 &&
+        this.canSettle() &&
         (url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)))
       );
     } catch {
@@ -49,6 +51,7 @@ export class VnpaySandboxGateway implements PaymentGateway {
     return `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?${canonicalVnpay(params)}&vnp_SecureHash=${signVnpay(params, this.config.hashSecret)}`;
   }
   async query(attempt: PaymentAttemptValue, ip: string) {
+    if (!this.canSettle()) throw new BusinessError(409, 'VNPay Sandbox chưa được cấu hình.');
     const request = {
       vnp_RequestId: randomUUID().replaceAll('-', ''),
       vnp_Version: '2.1.0',
@@ -121,7 +124,7 @@ export class VnpaySandboxGateway implements PaymentGateway {
     };
   }
   verify(query: Record<string, unknown>) {
-    if (!this.enabled()) return null;
+    if (!this.canSettle()) return null;
     const signature = query.vnp_SecureHash;
     if (typeof signature !== 'string' || !/^[a-f0-9]{128}$/i.test(signature)) return null;
     const params: Record<string, string> = {};

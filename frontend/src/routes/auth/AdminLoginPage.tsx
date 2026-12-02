@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, LockKeyhole } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
+import { loginNotice } from "../../services/loginNotice";
 import { useSession } from "../../store/SessionContext";
 import { AuthShell } from "./AuthShell";
 
@@ -13,7 +14,14 @@ export function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Shown once, e.g. after a password change signed this user out.
+  useEffect(() => {
+    const message = loginNotice.take();
+    if (message) setNotice(message);
+  }, []);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -45,6 +53,7 @@ export function AdminLoginPage() {
           <p className="text-sm font-semibold text-primary">Internal access</p>
           <h1 className="mt-1 text-2xl font-semibold text-slate-950">Admin Sign In</h1>
         </div>
+        {notice && <div role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-700">{notice}</div>}
         {(error || sessionError) && <div className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-medium text-rose-700">{error || sessionError}</div>}
         <form className="space-y-4" onSubmit={handleSubmit} noValidate>
           <Input

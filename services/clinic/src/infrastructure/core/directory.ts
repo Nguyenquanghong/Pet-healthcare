@@ -1,5 +1,6 @@
 import type { Response } from 'express';
 import type { Actor } from '../../domain/auth.js';
+import { isBranchId } from '@nipopeto/contracts';
 import { BusinessError } from '../../domain/error.js';
 import { acceptsCredential, traceHeaders, CircuitBreaker, integer, serviceOrigin } from '@nipopeto/runtime';
 import type {
@@ -13,6 +14,9 @@ export type { PetSnapshot, OwnerSnapshot, DirectorySnapshot } from '../../applic
 // Core answered (a business refusal); the dependency is healthy for the breaker.
 class CoreResponded extends Error {}
 const coreFailure = (error: unknown) => !(error instanceof BusinessError) && !(error instanceof CoreResponded);
+// M2.2: a branch scope is a short list of branch ids, or absent.
+const validBranchScope = (ids: unknown) =>
+  ids === undefined || (Array.isArray(ids) && ids.length <= 50 && ids.every(isBranchId));
 export class CoreDirectory {
   private readonly origin: URL;
   // Every Clinic request needs Core; when Core hangs, fail at once instead of
@@ -67,7 +71,7 @@ export class CoreDirectory {
   async request(
     actor: Actor,
     token: string,
-    ids: { petIds?: string[]; ownerIds?: string[]; doctorId?: string },
+    ids: { petIds?: string[]; ownerIds?: string[]; doctorId?: string; branchId?: string },
     lookup = false,
   ): Promise<DirectorySnapshot> {
     try {
@@ -141,6 +145,16 @@ export class CoreDirectory {
           throw new Error();
         if (ids.doctorId && (value.doctor?.id !== ids.doctorId || typeof value.doctor.fullName !== 'string'))
           throw new Error();
+        if (!validBranchScope(value.actor.branchIds)) throw new Error();
+        // M1: a named branch comes back as null or as that branch; anything else is a broken answer (503).
+        if (
+          ids.branchId !== undefined &&
+          value.branch !== null &&
+          (value.branch?.id !== ids.branchId ||
+            typeof value.branch.name !== 'string' ||
+            typeof value.branch.isActive !== 'boolean')
+        )
+          throw new Error();
         return value;
       }, coreFailure);
     } catch (error) {
@@ -170,6 +184,9 @@ export class RequestDirectory implements DirectoryLookup {
   signer() {
     const { sub, fullName } = this.snapshot.actor;
     return { id: sub, fullName };
+  }
+  async branchScope() {
+    return this.snapshot.actor.branchIds?.length ? this.snapshot.actor.branchIds : null;
   }
   // The snapshot already covers a doctorId named in the request body. Any other
   // doctor (an appointment's) is checked with Core on demand.
@@ -236,6 +253,10 @@ export class DeferredDirectory implements AppointmentQueryDirectory {
   }
   async settle() {
     await this.open();
+  }
+  // M2.2: asks Core now (the one memoized authorize); the page's other pets and owners then come from a lookup.
+  async branchScope() {
+    return (await this.open()).branchScope();
   }
 }
 // Fail closed: a deferred route never sends a 2xx before Core authorized the request. If a handler

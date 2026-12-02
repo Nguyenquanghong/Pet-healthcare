@@ -100,6 +100,10 @@ model Appointment {
   ownerNote       String?           @map("owner_note")
   internalNote    String?           @map("internal_note")
   createdBy       String            @default("owner") @map("created_by")
+  // M1 multi-branch: the branch (a Core branches slug, no cross-database key); immutable after
+  // creation (appointments_branch_immutable). Slot capacity is per branch; pet and doctor slots
+  // stay chain-wide.
+  branchId        String            @default("main") @map("branch_id")
   createdAt       DateTime          @default(now()) @map("created_at")
   updatedAt       DateTime          @updatedAt @map("updated_at")
   medicalRecords  MedicalRecord[]
@@ -108,6 +112,8 @@ model Appointment {
   @@index([status, appointmentDate(sort: Desc), appointmentTime(sort: Desc), id(sort: Desc)], map: "appointments_page_idx")
   @@index([status, createdAt(sort: Desc), id(sort: Desc)], map: "appointments_admin_recent_idx")
   @@index([ownerId, status, appointmentDate(sort: Desc), appointmentTime(sort: Desc), id(sort: Desc)], map: "appointments_owner_page_idx")
+  @@index([branchId, status, appointmentDate(sort: Desc), appointmentTime(sort: Desc), id(sort: Desc)], map: "appointments_branch_page_idx")
+  @@index([branchId, appointmentDate, type, status], map: "appointments_branch_activity_idx")
   reservations AppointmentReservation[]
   statusEvents BookingStatusEvent[]
   @@map("appointments")
@@ -417,13 +423,26 @@ model AppointmentTypePolicy {
 }
 
 model AppointmentSlotUsage {
+  branchId      String   @default("main") @map("branch_id")
   resourceGroup String   @map("resource_group")
   slotStart     DateTime @map("slot_start") @db.Timestamptz(6)
   booked        Int      @default(0)
   capacity      Int
 
-  @@id([resourceGroup, slotStart])
+  @@id([branchId, resourceGroup, slotStart])
   @@map("appointment_slot_usage")
+}
+
+// M2.1: a branch's own places per slot for a resource group; absent = the chain default
+// (AppointmentResourceGroup.capacity). Written only by appointment_capacity_set (SECURITY DEFINER).
+model AppointmentBranchCapacity {
+  branchId      String   @map("branch_id")
+  resourceGroup String   @map("resource_group")
+  capacity      Int
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@id([branchId, resourceGroup])
+  @@map("appointment_branch_capacity")
 }
 
 model AppointmentPetSlot {

@@ -21,6 +21,7 @@ export interface BootstrapRepository {
     isAdmin: boolean,
     ownerId?: string,
     view?: 'session' | 'dashboard',
+    branchId?: string | { in: string[] },
   ): Promise<BootstrapData & { summary: BootstrapSummary }>;
 }
 
