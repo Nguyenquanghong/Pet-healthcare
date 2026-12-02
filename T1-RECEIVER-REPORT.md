@@ -1,0 +1,52 @@
+# Báo cáo kiểm chứng độc lập T1 — Clinic và Billing
+
+## Thông tin lượt chạy
+
+- Ngày chạy: 2026-12-02 (Asia/Ho_Chi_Minh).
+- Repository: `Nguyenquanghong/Pet-healthcare`.
+- Branch: `ops/receiver-t1-t2-20261202`.
+- `HEAD`: `91d8016` (origin/main hiện tại; khác `4b59911` được nêu trong hướng dẫn).
+- OS: Microsoft Windows 11 Home Single Language, build 26200, x64.
+- Node: 24.16.0; npm: 11.20.0.
+- Docker Desktop: 4.101.0, cài per-user; Docker Engine: 29.10.1 (`linux`); Docker Compose: v5.8.1; WSL: 3.0.5.0.
+- Stack kiểm thử: Compose project `pet-phase2-p1-test`, chỉ dùng dữ liệu/volume test. Không dùng DB dev/demo.
+
+## Chuẩn bị và kiểm tra
+
+| Lệnh / thao tác | Exit | Kết quả |
+| --- | ---: | --- |
+| `npm ci` | 0 | Cài 331 packages. Lệnh được gọi qua `npm.cmd` hệ thống (Node 26.13.1), npm 11.20.0. npm báo 11 audit findings (4 moderate, 7 high) và một số lifecycle scripts chưa được cho phép. |
+| `npm test` (Node 24.16.0) | 0 | **336 PASS, 0 FAIL, 0 SKIP**. Output có hai log `TypeError: Cannot read properties of null (reading '_sum')` từ Core test; toàn bộ test runner vẫn kết thúc 0 lỗi. |
+| `npm run phase2:build` | 0 | Build Runtime, Contracts, Messaging, Core, Clinic và Notification thành công; chạy bằng Node 24.16.0. |
+| `npm exec -- playwright install chromium` | 0 | Chromium, headless shell và FFmpeg được cài. |
+| `npm run phase2:prepare:nginx` | 1 | PowerShell execution policy chặn script. |
+| `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\phase2\prepare-nginx.ps1` | 0 | Nginx 1.30.5 được chuẩn bị trong tooling test; hash pin được xác minh. |
+| `winget download --id Docker.DockerDesktop --exact --source winget --version 4.101.0 ...` | Dừng thủ công | Không tạo dữ liệu tải trong staging; dừng sau khi không có tiến triển. |
+| `curl.exe --fail --location --retry 2 --connect-timeout 30 --output ... https://desktop.docker.com/win/main/amd64/247714/Docker%20Desktop%20Installer.exe` | 0 | Tải 603,889,584 bytes; SHA256 `a0b3689ecab384bd17db0d34c1ae4c9ff84e3923a309473d42e1d4c7b930a492`, Authenticode `Valid`, signer `Docker Inc.`. |
+| Docker Desktop installer 4.101.0, `install --user` | 0 | Cài per-user, không yêu cầu elevation. |
+| `docker --version`; `docker compose version`; kiểm tra engine | 0 | Docker 29.10.1, Compose v5.8.1, `OSType=linux`. |
+
+## T1 — kết quả proof
+
+| Lệnh | Exit | PASS | FAIL | SKIP |
+| --- | ---: | ---: | ---: | ---: |
+| `npm run phase2:test:clinic` | 0 | **22** | 0 | 0 |
+| `npm run phase2:test:billing` | 0 | **12** | 0 | 0 |
+
+Các bằng chứng chính trong suite:
+
+- Clinic: slot khám/Spa duy nhất qua nhiều replica; kiểm tra capacity đồng thời, hủy và reschedule.
+- Billing: cùng idempotency key chỉ tạo một invoice/reservation; kiểm tra hai thứ tự khóa `prepare`/`undo`, cạnh tranh `commit`/`abort`, rollback, late commit và release tin cậy.
+- Crash/reconcile và broker recovery cũng chạy trong proof Billing.
+
+## Lỗi/vướng mắc và cách xử lý
+
+1. Trước khi cài Docker, `npm run phase2:up` kết thúc exit 1 vì không tìm thấy lệnh `docker`.
+2. Lần `phase2:up` đầu sau khi cài Docker cũng exit 1: RabbitMQ không đọc được `/var/lib/rabbitmq/.erlang.cookie` (`eacces`). Kiểm tra volume test mới cho thấy cookie là `root:root`, mode `400`, trong khi RabbitMQ chạy UID/GID `100:101`. Lệnh sửa quyền cho đúng file trong volume `pet-phase2-p1-test_p2_rabbit_test` (`chown 100:101` và `chmod 400`) exit 0; không xóa volume hay dữ liệu.
+3. Lần `npm run phase2:up` sau sửa quyền exit 0; PostgreSQL, RabbitMQ, Redis và blob đều healthy.
+4. `node tools/phase2/stop-test.mjs` kết thúc exit 1 với `P7_CHECKPOINT_CONTAINER_COUNT`: helper đòi 3 container trong khi Compose hiện có 4 service. Sau đó `docker compose -f deploy/phase2/compose.test.yml stop` exit 0 và dừng toàn bộ service, không dùng `down -v`.
+5. Sau khi dừng: PostgreSQL, RabbitMQ và Redis exit 0; blob exit 137, `OOMKilled=false`; log blob ghi nhận đang chờ shutdown 10 giây. Ghi nhận đây là bất thường khi dừng container, không coi là PASS. Tất cả container đã dừng; ba volume test (PostgreSQL, RabbitMQ, blob) được giữ lại. Docker Engine vẫn hoạt động.
+
+## Kết luận
+
+Các checklist kiểm thử T1 đã đạt: Clinic 22/22 và Billing 12/12, 0 skip. Các lỗi môi trường ban đầu và bất thường khi dừng stack được ghi rõ ở trên; không có thay đổi code/schema/migration/package lock trong lượt này.
