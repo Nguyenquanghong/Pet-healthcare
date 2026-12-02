@@ -149,6 +149,11 @@ if [ -n "$CLINIC_N" ]; then
   echo "== $CLINIC_N Clinic instance(s), $(env_get CORE_API_REPLICAS) Core"
   env_set CLINIC_API_REPLICAS "$CLINIC_N"
   compose up -d --wait clinic-api >> "$OUT/install.log" 2>&1 || fail "Clinic did not scale to $CLINIC_N; see $OUT/install.log"
+  # clinic-gateway re-reads Docker's DNS only every 10 s and never marks an instance down (max_fails=0): after a scale-in
+  # it still sent requests to the removed instance, and Core answered 502 (fixture, 02/12/2026). Restarted, it resolves
+  # the instances that exist now. The gateway (frontend) is restarted after it for the same reason: it caches
+  # clinic-gateway's address (clinic-direct route) and answered 502 until its own 10 s ran out (route probe, 02/12).
+  { compose restart clinic-gateway && compose up -d --wait clinic-gateway && compose restart frontend       && compose up -d --wait frontend; } >> "$OUT/install.log" 2>&1     || fail "clinic-gateway or the gateway did not come back after scaling; see $OUT/install.log"
 fi
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
 if [ "$ARCH" = legacy ]; then
