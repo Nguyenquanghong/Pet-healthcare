@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { HotelBookingsService } from "../dist/src/application/services/hotelBookings.js";
 
+// Keep the 2099 bookings future-dated. Test-local Date.now overrides below still
+// start from, and restore to, this scoped clock before the context resets it.
+test.beforeEach(t => t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-02T03:00:00Z") }));
+
 const staff = { sub: "staff-1", role: "staff" };
 const owner = { sub: "owner-1", role: "owner" };
 

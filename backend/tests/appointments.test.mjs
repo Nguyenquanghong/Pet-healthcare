@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { AppointmentService } from "../dist/src/legacy/application/services/appointments.js";
 
+// The 2099 success fixtures must remain future dates regardless of the runner's
+// year. Each test gets its own clock and automatic restoration.
+test.beforeEach(t => t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-02T03:00:00Z") }));
+
 const owner = { sub: "owner-1", role: "owner" };
 const staff = { sub: "staff-1", role: "staff" };
 const input = { petId: "pet-1", type: "spa_bath", serviceName: "Bath", date: "2099-01-01", time: "10:00" };

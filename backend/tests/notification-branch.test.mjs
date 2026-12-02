@@ -5,6 +5,10 @@ import { writeNotification } from "../dist/src/infrastructure/persistence/notifi
 import { HotelBookingsService } from "../dist/src/application/services/hotelBookings.js";
 import { InvoicesService } from "../dist/src/application/services/invoices.js";
 
+// Hotel notifications exercise a real date guard; the fixed 2099 stays must not
+// become past bookings when the machine's calendar advances.
+test.beforeEach(t => t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-02T03:00:00Z") }));
+
 // M2.3: the notice carries the branch it is about so the admin inbox can filter by branch. The key is sent ONLY for a
 // branch other than main (consumer first, zero breaking change): main traffic keeps byte-identical events.
 
