@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-const snapshot = readFileSync('phase2-plan/evidence/local-changes.md', 'utf8');
-let checked = 0;
-for (const m of snapshot.matchAll(/- `([^`]+)`: SHA256 `([a-f0-9]+)`/g)) {
-  assert.equal(createHash('sha256').update(readFileSync(m[1])).digest('hex'), m[2], `Original file changed: ${m[1]}`);
-  checked++;
-}
+import { existsSync } from 'node:fs';
+import { readOriginalLocalBaseline } from './original-local-baseline.mjs';
+import { baselineRevisions } from './baseline-revisions.mjs';
+const snapshot = baselineRevisions(process.cwd(), readOriginalLocalBaseline(process.cwd()));
+// baselineRevisions already failed on a changed or missing file; every entry is either compared bytes or a reviewed removal.
+const removed = snapshot.filter(file => file.currentSha256 === null);
+for (const file of snapshot) assert.equal(file.currentSha256 === null, !existsSync(file.path), `Unreviewed state: ${file.path}`);
+const checked = snapshot.length - removed.length;
 assert.ok(checked >= 8, 'Must compare actual original files');
-console.log(`Original local changes preserved: ${checked} SHA256 checks PASS.`);
+console.log(`Original local changes preserved: ${checked} SHA256 checks PASS, ${removed.length} reviewed removals.`);

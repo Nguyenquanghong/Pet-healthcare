@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {verifyBundle,readProvenance,manifestFile,hashValue,selectedSourceFiles,inScope,forbidden,sha256} from './source-provenance.mjs';
 import {baselineRevisions} from './baseline-revisions.mjs';
+import {readOriginalLocalBaseline} from './original-local-baseline.mjs';
 
 const artifacts=resolve('test-results/phase2/source-guards-'+randomUUID());mkdirSync(artifacts,{recursive:true});
 const bytes=Buffer.from('{"private":true}\n'),hash=createHash('sha256').update(bytes).digest('hex');
@@ -31,9 +32,34 @@ test('reviewed baseline revisions pin old and new bytes without accepting future
   const result=baselineRevisions(root,baseline);assert.equal(result[0].sha256,before);assert.equal(result[0].currentSha256,after);
   writeFileSync(resolve(root,path),'unexpected future edit');assert.throws(()=>baselineRevisions(root,baseline),/ORIGINAL_LOCAL_CHANGED/);
 });
+test('a missing original file fails unless its removal was reviewed, and a reviewed removal cannot come back',()=>{
+  const root=resolve(artifacts,'baseline-removed'),path='backend/gone.ts',before=sha256('old');
+  mkdirSync(resolve(root,'phase2-plan/evidence'),{recursive:true});
+  const baseline=[{path,sha256:before,included:false}],revisions=resolve(root,'phase2-plan/evidence/baseline-revisions.json');
+  assert.throws(()=>baselineRevisions(root,baseline),/ORIGINAL_LOCAL_MISSING/);
+  for(const bad of [{currentSha256:null},{removed:true,currentSha256:sha256('x')},{removed:'yes',currentSha256:null}]){
+    writeFileSync(revisions,JSON.stringify([{path,originalSha256:before,reason:'Reviewed removal in a fixture commit.',...bad}]));
+    assert.throws(()=>baselineRevisions(root,baseline),/INVALID_BASELINE_REVISION/);
+  }
+  writeFileSync(revisions,JSON.stringify([{path,originalSha256:before,currentSha256:null,removed:true,reason:'Reviewed removal in a fixture commit.'}]));
+  const [entry]=baselineRevisions(root,baseline);assert.equal(entry.currentSha256,null);assert.equal(entry.authorizedRevision.removed,true);
+  mkdirSync(resolve(root,'backend'),{recursive:true});writeFileSync(resolve(root,path),'back again');
+  assert.throws(()=>baselineRevisions(root,baseline),/ORIGINAL_LOCAL_CHANGED/);
+});
 test('changed or missing source bytes are rejected before a migration receives provenance',()=>{
   const changed=fixture('changed');writeFileSync(resolve(changed,'package.json'),'{"private":false}\n');assert.throws(()=>readProvenance(changed),/FILE_DRIFT/);
   const absent=fixture('missing',body=>body.files[0].path='backend/not-present.ts');assert.throws(()=>verifyBundle(absent),/MISSING_FILE/);
+});
+test('source packaging reads original byte hashes without a Markdown work journal',()=>{
+  const root=resolve(artifacts,'machine-baseline'),directory=resolve(root,'phase2-plan/evidence');
+  mkdirSync(directory,{recursive:true});
+  const path=resolve(directory,'original-local-baseline.json'),files=[{path:'README.md',sha256:hash}];
+  writeFileSync(path,JSON.stringify({version:1,files}));
+  assert.deepEqual(readOriginalLocalBaseline(root),files);
+  for(const invalid of [[],[files[0],{...files[0],path:'readme.md'}],[{path:'../outside.md',sha256:hash}],[{path:'README.md',sha256:'bad'}]]){
+    writeFileSync(path,JSON.stringify({version:1,files:invalid}));
+    assert.throws(()=>readOriginalLocalBaseline(root),/SOURCE_INVALID_(LOCAL_BASELINE|PATH)/);
+  }
 });
 test('traversal, absolute paths, backslash paths and duplicate case-insensitive entries fail closed',()=>{
   for(const [i,path]of ['../outside.txt','C:/outside.txt','/outside.txt','backend\\outside.ts'].entries()){const root=fixture('path-'+i,body=>body.files[0].path=path);assert.throws(()=>verifyBundle(root),/INVALID_PATH/);}

@@ -8,12 +8,21 @@ export function baselineRevisions(root,baseline){
   const path=resolve(root,'phase2-plan/evidence/baseline-revisions.json');
   const revisions=existsSync(path)?JSON.parse(readFileSync(path,'utf8')):[];
   if(!Array.isArray(revisions)||new Set(revisions.map(r=>r.path)).size!==revisions.length)throw new Error('SOURCE_INVALID_BASELINE_REVISIONS');
+  // A reviewed removal is pinned as {removed:true, currentSha256:null}; any other revision pins the reviewed new bytes.
   for(const r of revisions){
-    if(!baseline.some(b=>b.path===r.path&&b.sha256===r.originalSha256)||! /^[a-f0-9]{64}$/.test(r.currentSha256??'')||typeof r.reason!=='string'||r.reason.length<20)throw new Error('SOURCE_INVALID_BASELINE_REVISION');
+    const pinned=r.removed===true?r.currentSha256===null:r.removed===undefined&&/^[a-f0-9]{64}$/.test(r.currentSha256??'');
+    if(!baseline.some(b=>b.path===r.path&&b.sha256===r.originalSha256)||!pinned||typeof r.reason!=='string'||r.reason.length<20)throw new Error('SOURCE_INVALID_BASELINE_REVISION');
   }
   return baseline.map(b=>{
-    if(!existsSync(resolve(root,b.path)))return b;
-    const actual=sha256(readFileSync(resolve(root,b.path))),r=revisions.find(r=>r.path===b.path);
+    const r=revisions.find(r=>r.path===b.path);
+    // Review 02/12: a missing original file is a failure unless its removal was reviewed; it was skipped before, so a
+    // check could pass with files gone.
+    if(!existsSync(resolve(root,b.path))){
+      if(r?.removed)return {...b,currentSha256:null,authorizedRevision:r};
+      throw new Error('SOURCE_ORIGINAL_LOCAL_MISSING');
+    }
+    if(r?.removed)throw new Error('SOURCE_ORIGINAL_LOCAL_CHANGED');
+    const actual=sha256(readFileSync(resolve(root,b.path)));
     if(actual===b.sha256){if(r)throw new Error('SOURCE_STALE_BASELINE_REVISION');return b;}
     if(!r||actual!==r.currentSha256)throw new Error('SOURCE_ORIGINAL_LOCAL_CHANGED');
     return {...b,currentSha256:actual,authorizedRevision:r};
