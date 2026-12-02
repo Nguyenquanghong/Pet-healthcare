@@ -16,7 +16,7 @@ Bộ tài liệu mô tả ứng dụng trong source hiện tại: Core, Clinic &
 | [10 — Observability](10-observability.md) | IDs, log, metric, alert và health |
 | [11 — Chức năng và đa chi nhánh](11-application-behavior.md) | Nghiệp vụ, phân quyền, sức chứa, billing và phạm vi chi nhánh |
 | [12 — Pattern và đánh đổi](12-patterns-and-tradeoffs.md) | Cơ chế đang dùng, chi phí và lý do giữ |
-| [14 — Hỏi đáp bảo vệ](14-bao-ve-hoi-dap.md) | 20 câu phản biện, số đo có phạm vi và giới hạn kết luận |
+| [14 — Hỏi đáp bảo vệ](14-bao-ve-hoi-dap.md) | 21 câu phản biện, số đo có phạm vi và giới hạn kết luận |
 
 [Hướng dẫn chạy](../../HUONG_DAN_CHAY.md), [runbook từng miền](../../deploy/phase2/README.md), [VM](../../deploy/vm/README.md), [contract/invariant](../../phase2-plan/02-contracts-and-consistency.md) và [yêu cầu FR/NFR](../../phase2-plan/06-functional-nonfunctional-requirements.md) là các tham chiếu vận hành liên quan.
 
