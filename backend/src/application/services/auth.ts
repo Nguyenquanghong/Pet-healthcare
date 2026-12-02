@@ -36,7 +36,7 @@ export class AuthService {
       !(await this.deps.passwords.verify(password, user.passwordHash, user.passwordSalt))
     )
       throw new BusinessError(401, 'The email or password is incorrect.');
-    return { token: this.deps.tokens.sign(user.id, user.role), user };
+    return { token: this.deps.tokens.sign(user.id, user.role, user.passwordChangedAt ?? null), user };
   }
 
   async adminLogin(input: LoginInput): Promise<{ token: string; user: UserAccount }> {
@@ -47,7 +47,7 @@ export class AuthService {
     const user = await this.deps.users.findStaffByUsername(username);
     if (!user || !(await this.deps.passwords.verify(password, user.passwordHash, user.passwordSalt)))
       throw new BusinessError(401, 'The admin username or password is incorrect.');
-    return { token: this.deps.tokens.sign(user.id, user.role), user };
+    return { token: this.deps.tokens.sign(user.id, user.role, user.passwordChangedAt ?? null), user };
   }
 
   async registerOwner(input: RegisterInput): Promise<{ token: string; user: UserAccount }> {
@@ -71,7 +71,7 @@ export class AuthService {
       address: typeof input.address === 'string' && input.address.trim() ? input.address.trim() : null,
       ...(await this.deps.passwords.hash(password)),
     });
-    return { token: this.deps.tokens.sign(user.id, user.role), user };
+    return { token: this.deps.tokens.sign(user.id, user.role, user.passwordChangedAt ?? null), user };
   }
 
   async me(actor: Actor): Promise<UserAccount> {

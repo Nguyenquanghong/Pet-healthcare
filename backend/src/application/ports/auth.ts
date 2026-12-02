@@ -13,6 +13,8 @@ export type UserAccount = {
   avatarUrl: string | null;
   createdAt: Date;
   updatedAt: Date;
+  // AQ-05: read with the hash, so a login signs the credential version it verified.
+  passwordChangedAt?: Date | null;
   directoryRevision?: number;
   // M2.2: the branches a staff member or doctor works at (empty = the whole chain).
   branchIds?: string[];
@@ -48,7 +50,8 @@ export interface PasswordPort {
 }
 
 export interface TokenPort {
-  sign(userId: string, role: Role): string;
+  // credentialChangedAt: the account's passwordChangedAt as read with the verified hash (see lib/token.ts).
+  sign(userId: string, role: Role, credentialChangedAt?: Date | null): string;
 }
 
 export interface AuthDependencies {
