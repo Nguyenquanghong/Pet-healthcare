@@ -11,6 +11,8 @@ export type ProxyTarget = {
   prefixes: readonly string[];
   forwardRequestHeaders: readonly string[];
   forwardResponseHeaders: readonly string[];
+  // Headers Core derives from the request it has verified (never copied from the client); they win over a client value.
+  actorHeaders?: (req: Request) => Record<string, string>;
   timeoutMs: number;
   unavailableMessage: string;
   notFoundMessage: string;
@@ -37,12 +39,13 @@ function gatewayBreaker(name: ProxyTarget['name']) {
   );
 }
 
-async function send(target: ProxyTarget, req: Request, url: URL) {
+async function send(target: ProxyTarget, req: Request, url: URL, actorHeaders: Record<string, string>) {
   const headers: Record<string, string> = { ...traceHeaders() };
   for (const name of target.forwardRequestHeaders) {
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  Object.assign(headers, actorHeaders);
   // The client's own address, as Core resolved it under its trust-proxy setting, so the downstream service's
   // per-client limits see each client rather than Core (which would make them one limit shared by everybody).
   // Always Core's value: an X-Forwarded-For the client sent is never passed on.
@@ -70,9 +73,11 @@ export function serviceProxy(target: ProxyTarget, breaker = gatewayBreaker(targe
       res.status(404).json({ error: target.notFoundMessage });
       return;
     }
+    // Built before the breaker: a fault here is Core's own, not the downstream's, and fails the request.
+    const actorHeaders = target.actorHeaders?.(req) ?? {};
     let response: Response;
     try {
-      response = await breaker.run(() => send(target, req, url), isDependencyFailure);
+      response = await breaker.run(() => send(target, req, url, actorHeaders), isDependencyFailure);
     } catch (error) {
       if (error instanceof DependencyStatus) response = error.response;
       else {

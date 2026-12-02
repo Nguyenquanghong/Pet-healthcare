@@ -12,6 +12,9 @@ import {
 export interface Actor {
   sub: string;
   role: 'owner' | 'doctor' | 'staff' | 'admin';
+  // NOTIF-BRANCH-SCOPE (review 02/12): set by app.ts, from Core's proof, only for a staff member or doctor limited to
+  // some branches; absent means the whole chain, so only app.ts may build an actor of a limited role.
+  branchIds?: string[];
 }
 export class ApiError extends Error {
   constructor(
@@ -71,8 +74,20 @@ function parseBranchId(raw: unknown): string | undefined {
 // Rows written before M2.3 and rows of the main branch carry no branchId (NULL), so `main` matches both.
 const branchScope = (branchId: string): Prisma.NotificationWhereInput =>
   branchId === DEFAULT_BRANCH_ID ? { OR: [{ branchId: null }, { branchId: DEFAULT_BRANCH_ID }] } : { branchId };
-const scope = (actor: Actor): Prisma.NotificationWhereInput =>
-  actor.role === 'owner' ? { recipientOwnerId: actor.sub } : { recipientRole: 'admin' };
+// What a limited actor may see: the rows of their branches (`main` also matches NULL, as in branchScope).
+const branchLimit = (branchIds: string[]): Prisma.NotificationWhereInput =>
+  branchIds.includes(DEFAULT_BRANCH_ID)
+    ? { OR: [{ branchId: null }, { branchId: { in: branchIds } }] }
+    : { branchId: { in: branchIds } };
+// Every inbox read and write goes through here. `narrow` (the client's branchId filter) can only shrink the result: it is
+// ANDed with the actor's limit, so a branch outside the limit matches no row (empty list, 404 on one id), like Core.
+const scope = (actor: Actor, narrow: Prisma.NotificationWhereInput[] = []): Prisma.NotificationWhereInput => {
+  const and = [...(actor.branchIds?.length ? [branchLimit(actor.branchIds)] : []), ...narrow];
+  return {
+    ...(actor.role === 'owner' ? { recipientOwnerId: actor.sub } : { recipientRole: 'admin' }),
+    ...(and.length ? { AND: and } : {}),
+  };
+};
 const related = () => ({
   owners: [],
   pets: [],
@@ -93,9 +108,8 @@ export class Notifications {
       async tx => {
         // Tab counts ignore the selected tab; status counts and the page respect it.
         const tabs: Prisma.NotificationWhereInput = {
-          ...scope(actor),
+          ...scope(actor, query.branchId ? [branchScope(query.branchId)] : []),
           ...(query.id ? { id: query.id } : {}),
-          ...(query.branchId ? { AND: [branchScope(query.branchId)] } : {}),
           ...(query.q
             ? {
                 OR: [

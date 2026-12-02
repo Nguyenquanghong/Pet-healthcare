@@ -58,6 +58,7 @@ import { ClinicBillingRemote } from '../infrastructure/http/clinicBillingRemote.
 import { serviceVersion } from '../lib/version.js';
 import { requireAuth, requirePermission } from '../middleware/auth.js';
 import { serviceProxy } from '../gateway/serviceProxy.js';
+import { notificationScopeHeaders } from './notificationScope.js';
 import { createAuthRouter } from '../routes/auth.js';
 import { createHotelBookingsRouter } from '../routes/hotelBookings.js';
 import { createHotelCapacityRouter } from '../routes/hotelCapacity.js';
@@ -274,6 +275,7 @@ export function mountSplitRoutes(app: Express, db: PrismaClient, settings: CoreS
         prefixes: notificationPrefixes,
         forwardRequestHeaders: ['authorization', 'idempotency-key'],
         forwardResponseHeaders: ['retry-after', 'x-service-degraded', 'x-service-instance'],
+        actorHeaders: notificationScopeHeaders,
         timeoutMs: 4000,
         unavailableMessage: 'Notification service unavailable. Retry the same request key.',
         notFoundMessage: 'Notification route not found.',

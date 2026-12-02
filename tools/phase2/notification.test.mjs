@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import amqp from 'amqplib';
 import { PrismaClient } from '../../services/notification/src/generated/client/index.js';
 import { createApp } from '../../services/notification/src/app.ts';
+import { branchScopeVerifier } from '../../services/notification/src/branchScope.ts';
 import { NotificationInbox } from '../../services/notification/src/inbox.ts';
 import { declareTopology, topology, publishConfirmed, consumeEvents } from '@nipopeto/messaging';
 import { actorVerifier } from '@nipopeto/runtime';
@@ -14,12 +15,15 @@ import { topologyQueues } from './test-project.mjs';
 assert.equal(process.env.PHASE2_TEST_CONFIRM, 'pet-phase2-p1-test', 'Use guarded phase2:test:notification');
 const url = 'postgresql://p2_notification:p2_notification_fixture_only@127.0.0.1:55432/p2_notification_test?schema=p1_proof';
 const db = new PrismaClient({ datasourceUrl: url });
-const run = randomUUID(), a = randomUUID(), b = randomUUID();
+const run = randomUUID(), a = randomUUID(), b = randomUUID(), doctorId = randomUUID();
 const keys = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const config = { publicKey: keys.publicKey.export({ type: 'spki', format: 'pem' }).toString(), issuer: 'p2-fixture-core', audience: 'pet-healthcare' };
 const verify = actorVerifier(config), inbox = new NotificationInbox(db);
 const sign = (sub, role, options = {}) => jwt.sign({ role }, keys.privateKey, { algorithm: 'RS256', subject: sub, issuer: config.issuer, audience: config.audience, expiresIn: '5m', ...options });
-const tokens = { a: sign(a, 'owner'), b: sign(b, 'owner'), admin: sign(randomUUID(), 'admin'), doctor: sign(randomUUID(), 'doctor') };
+const tokens = { a: sign(a, 'owner'), b: sign(b, 'owner'), admin: sign(randomUUID(), 'admin'), doctor: sign(doctorId, 'doctor') };
+// What Core's proxy adds for a staff member or doctor (backend signBranchScope); null branchIds is the whole chain.
+const proof = (sub, branchIds, { key = keys.privateKey, ...options } = {}) => jwt.sign({ use: 'notification-branch-scope', branchIds }, key, { algorithm: 'RS256', subject: sub, issuer: config.issuer, audience: config.audience, expiresIn: 30, ...options });
+const wholeChain = proof(doctorId, null);
 let server, base, connection, channel, consumer, upgradedFixture;
 const routes = topology(`p2.notification-api.${run}`);
 const fixture = (overrides = {}) => ({
@@ -28,8 +32,8 @@ const fixture = (overrides = {}) => ({
   occurredAt: '2026-10-11T01:00:00.000Z', correlationId: run,
   payload: { notificationId: randomUUID(), recipientOwnerId: a, title: run, message: 'Synthetic fixture', ...overrides },
 });
-async function request(path = '', { method = 'GET', token = tokens.a } = {}) {
-  const response = await fetch(`${base}/api/notifications${path}`, { method, headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: AbortSignal.timeout(3000) });
+async function request(path = '', { method = 'GET', token = tokens.a, proof: scope } = {}) {
+  const response = await fetch(`${base}/api/notifications${path}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(scope ? { 'X-Branch-Scope': scope } : {}) }, signal: AbortSignal.timeout(3000) });
   return { status: response.status, body: response.status === 204 ? null : await response.json() };
 }
 async function until(check) {
@@ -52,7 +56,7 @@ test.before(async () => {
     const row = await db.notification.findUniqueOrThrow({ where: { id: upgradedFixture } });
     assert.equal(row.status, 'read'); assert.equal(row.recipientOwnerId, b); assert.equal(row.title, run);
   }
-  server = createApp(db, verify).listen(0, '127.0.0.1');
+  server = createApp(db, verify, undefined, undefined, branchScopeVerifier(config)).listen(0, '127.0.0.1');
   await new Promise(r => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`;
   const deadline = Date.now() + 10000;
   while (!connection) {
@@ -195,19 +199,62 @@ test('read, read-all, delete and unread-count enforce owner/staff visibility', a
   assert.equal((await request('/unread-count')).body.unread, 0);
   assert.equal((await db.notification.findUniqueOrThrow({ where: { id: other.id } })).status, 'sent');
   for (const token of [tokens.admin, tokens.doctor]) {
-    const staff = await request(`?q=${run}`, { token });
+    const as = { token, proof: token === tokens.doctor ? wholeChain : undefined };
+    const staff = await request(`?q=${run}`, as);
     assert.equal(staff.body.items.length, 1); assert.equal(staff.body.items[0].recipientRole, 'admin');
-    assert.equal((await request(`/${own.id}/read`, { method: 'PATCH', token })).status, 404);
-    assert.equal((await request(`/${own.id}`, { method: 'DELETE', token })).status, 404);
+    assert.equal((await request(`/${own.id}/read`, { method: 'PATCH', ...as })).status, 404);
+    assert.equal((await request(`/${own.id}`, { method: 'DELETE', ...as })).status, 404);
   }
   const adminId = (await request(`?q=${run}`, { token: tokens.admin })).body.items[0].id;
   assert.equal((await request(`/${adminId}/read`, { method: 'PATCH' })).status, 404);
-  assert.equal((await request(`/${adminId}/read`, { method: 'PATCH', token: tokens.doctor })).body.notification.status, 'read');
+  assert.equal((await request(`/${adminId}/read`, { method: 'PATCH', token: tokens.doctor, proof: wholeChain })).body.notification.status, 'read');
   assert.equal((await request('/read-all', { method: 'PATCH', token: tokens.admin })).status, 200);
   assert.equal((await db.notification.findUniqueOrThrow({ where: { id: other.id } })).status, 'sent');
   assert.equal((await request(`/${adminId}`, { method: 'DELETE', token: tokens.admin })).status, 204);
   assert.equal((await request(`/${adminId}`, { method: 'DELETE', token: tokens.admin })).status, 404);
   const count = await request('/unread-count'); assert.ok(Number.isFinite(Date.parse(count.body.asOf)));
+});
+test('NOTIF-BRANCH-SCOPE: a doctor limited to cn2 sees and changes only cn2 admin rows; without the proof Core signs a doctor gets 403 and nothing changes', async () => {
+  const mark = randomUUID(), rows = {};
+  for (const [name, branchId] of [['cn2a', 'cn2'], ['cn2b', 'cn2'], ['cn3', 'cn3'], ['none', undefined], ['main', 'main']]) {
+    const event = fixture({ recipientOwnerId: null, recipientRole: 'admin', title: `${mark}-${name}`, type: 'general', ...(branchId ? { branchId } : {}) });
+    await inbox.apply(JSON.stringify(event)); rows[name] = event.payload.notificationId;
+  }
+  const status = async name => (await db.notification.findUnique({ where: { id: rows[name] } }))?.status;
+  const ids = body => body.items.map(x => x.id).sort();
+  const limited = { token: tokens.doctor, proof: proof(doctorId, ['cn2']) };
+  const page = await request(`?q=${mark}`, limited);
+  assert.equal(page.status, 200); assert.deepEqual(ids(page.body), [rows.cn2a, rows.cn2b].sort());
+  assert.deepEqual(page.body.counts, { sent: 2, 'category:promo': 2, 'category:all': 2 });
+  // The branchId filter only narrows: main, another branch, or a row of another branch by its id is empty, never wider.
+  for (const query of ['&branchId=main', '&branchId=cn3', '&branchId=all&id=' + rows.cn3]) {
+    const narrowed = await request(`?q=${mark}${query}`, limited);
+    assert.equal(narrowed.status, 200, query); assert.deepEqual(narrowed.body.items, [], query);
+  }
+  assert.deepEqual(ids((await request(`?q=${mark}&branchId=cn2`, limited)).body), [rows.cn2a, rows.cn2b].sort());
+  assert.equal((await request('/unread-count', limited)).body.unread, await db.notification.count({ where: { recipientRole: 'admin', status: 'sent', branchId: 'cn2' } }));
+  // A row of another branch is not found: 404 and untouched.
+  for (const name of ['main', 'none', 'cn3']) {
+    assert.equal((await request(`/${rows[name]}/read`, { ...limited, method: 'PATCH' })).status, 404, name);
+    assert.equal((await request(`/${rows[name]}`, { ...limited, method: 'DELETE' })).status, 404, name);
+    assert.equal(await status(name), 'sent', name);
+  }
+  // Without a proof Core signed for this doctor (no header, a forged one, another user's, another key's) nothing is read or written.
+  const otherKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey;
+  const unproven = [{ token: tokens.doctor }, { token: tokens.doctor, proof: 'forged-by-the-client' }, { token: tokens.doctor, proof: proof(randomUUID(), null) },
+    { token: tokens.doctor, proof: proof(doctorId, null, { key: otherKey }) }];
+  for (const attempt of unproven) {
+    for (const [method, path] of [['GET', `?q=${mark}`], ['GET', '/unread-count'], ['PATCH', '/read-all'], ['PATCH', `/${rows.main}/read`], ['DELETE', `/${rows.main}`]]) {
+      const res = await request(path, { ...attempt, method });
+      assert.equal(res.status, 403, `${method} ${path}`); assert.equal(res.body.code, 'BRANCH_SCOPE_REQUIRED'); assert.equal(res.body.items, undefined);
+    }
+    for (const name of ['cn3', 'none', 'main']) assert.equal(await status(name), 'sent', name + ' untouched');
+  }
+  // Read-all by the limited doctor marks cn2 only.
+  assert.equal((await request('/read-all', { ...limited, method: 'PATCH' })).status, 200);
+  assert.deepEqual([await status('cn2a'), await status('cn2b'), await status('cn3'), await status('none'), await status('main')], ['read', 'read', 'sent', 'sent', 'sent']);
+  // The whole chain, proven by Core, sees every branch.
+  assert.deepEqual(ids((await request(`?q=${mark}`, { token: tokens.doctor, proof: wholeChain })).body), Object.values(rows).sort());
 });
 test('public-key verification rejects missing, expired, wrong issuer/audience/role/key and symmetric tokens', async () => {
   assert.equal((await request('', { token: null })).status, 401);

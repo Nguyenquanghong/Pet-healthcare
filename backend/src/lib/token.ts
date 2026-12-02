@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { BRANCH_SCOPE_USE } from '@nipopeto/contracts';
 import { roles, type Role } from '../domain/auth.js';
 
 // M2.2: branchIds never comes from the token; currentAccount adds it from the account row.
@@ -59,6 +60,22 @@ export function signToken(userId: string, role: Role, credentialChangedAt?: Date
       : {}),
     subject: userId,
     expiresIn: (process.env.JWT_EXPIRES_IN || '8h') as jwt.SignOptions['expiresIn'],
+  });
+}
+
+// NOTIF-BRANCH-SCOPE (review 02/12): proof for Notification of the branches a staff member or doctor is limited to (null =
+// the whole chain), signed per request by the proxy from the account row Core just read. Lives 30 s and carries no `role`,
+// so neither service accepts it as a sign-in token; Notification checks the signature, `use` and that `sub` is the caller.
+export function signBranchScope(userId: string, branchIds: string[] | null) {
+  const config = asymmetricConfig();
+  if (!config?.privateKey) throw new Error('JWT_SIGNING_KEY_REQUIRED');
+  return jwt.sign({ use: BRANCH_SCOPE_USE, branchIds }, config.privateKey, {
+    algorithm: 'RS256',
+    issuer: config.issuer,
+    audience: config.audience,
+    ...(config.keyId ? { keyid: config.keyId } : {}),
+    subject: userId,
+    expiresIn: 30,
   });
 }
 

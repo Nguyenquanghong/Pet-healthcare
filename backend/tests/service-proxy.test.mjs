@@ -5,6 +5,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import { createCoreApp } from '../dist/src/composition/coreApp.js';
 import { signToken } from '../dist/src/lib/token.js';
+import jwt from 'jsonwebtoken';
 
 // P08 part A: the Core gateway forwards Clinic and Notification routes. These
 // tests pin what the client sees, so the shared proxy keeps the old behaviour.
@@ -12,7 +13,8 @@ const credential = 'fixture-service-credential-'.repeat(2);
 const listen = async server => { await once(server.listen(0, '127.0.0.1'), 'listening'); return `http://127.0.0.1:${server.address().port}`; };
 const close = server => new Promise(resolve => server.close(resolve));
 
-async function gateway(env, run) {
+// `account` is the row Core's currentAccount reads for the caller; a test may change it between requests.
+async function gateway(env, run, account = { role: 'admin' }) {
   const saved = { ...process.env };
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   delete process.env.REDIS_URL; delete process.env.PHASE2_RUNTIME_REQUIRED;
@@ -33,12 +35,12 @@ async function gateway(env, run) {
   let core;
   try {
     const origin = await listen(downstream);
-    const db = { user: { findUnique: async () => ({ id: 'fixture', role: 'admin', passwordChangedAt: null }) } };
+    const db = { user: { findUnique: async () => ({ id: 'fixture', passwordChangedAt: null, ...account }) } };
     core = createCoreApp(db, { clinicUrl: origin, clinicToken: credential, notificationUrl: origin, notificationToken: credential }).listen(0, '127.0.0.1');
     await once(core, 'listening');
     const base = `http://127.0.0.1:${core.address().port}`;
-    const token = signToken('fixture', 'admin');
-    await run({ base, token, state, stopDownstream: () => { downstream.closeAllConnections(); return close(downstream); } });
+    const token = signToken('fixture', account.role);
+    await run({ base, token, state, account, stopDownstream: () => { downstream.closeAllConnections(); return close(downstream); } });
   } finally {
     if (core) { core.closeAllConnections(); await close(core); }
     if (downstream.listening) { downstream.closeAllConnections(); await close(downstream); }
@@ -210,4 +212,49 @@ test('split mode: every Clinic prefix reaches the Clinic proxy and never a legac
     await fetch(base + '/api/health');
     assert.equal(state.calls.length, before, 'Core routes stay in Core');
   });
+});
+
+// NOTIF-BRANCH-SCOPE (review 02/12): Notification keeps no accounts, so Core's proxy proves the caller's branch scope in a
+// signed header, built from the account row of this very request. Nothing the client sends can stand in for it.
+test('Notification proxy: a branch-limited staff member or doctor gets a signed proof of their branches, re-read on every request', async () => {
+  const account = { role: 'staff', branchIds: ['cn2'] };
+  await gateway({}, async ({ base, token, state }) => {
+    const publicKey = process.env.JWT_PUBLIC_KEY;
+    const proofOf = async (headers = {}, path = '/api/notifications/unread-count') => {
+      await fetch(base + path, { headers: { Authorization: `Bearer ${token}`, ...headers } });
+      const proof = state.calls.at(-1).headers['x-branch-scope'];
+      return proof === undefined ? undefined : jwt.verify(proof, publicKey, { algorithms: ['RS256'], issuer: 'proxy-fixture', audience: 'proxy-fixture', complete: true });
+    };
+    const limited = await proofOf({ 'X-Branch-Scope': 'forged-by-the-client' });
+    assert.equal(limited.header.kid, 'fixture');
+    const { iat, exp, ...claims } = limited.payload;
+    assert.deepEqual(claims, { use: 'notification-branch-scope', branchIds: ['cn2'], sub: 'fixture', iss: 'proxy-fixture', aud: 'proxy-fixture' }, 'no role: never usable as a sign-in token');
+    assert.equal(exp - iat, 30, 'short-lived');
+    // The same token, a changed assignment: the next request carries the new scope, no new sign-in.
+    account.branchIds = ['cn2', 'main'];
+    assert.deepEqual((await proofOf()).payload.branchIds, ['cn2', 'main']);
+    // No assignment is the whole chain, and still proven: Notification cannot tell it from a missing header otherwise.
+    delete account.branchIds;
+    assert.equal((await proofOf()).payload.branchIds, null);
+    account.role = 'doctor'; account.branchIds = ['cn3'];
+    const doctorToken = signToken('fixture', 'doctor');
+    await fetch(base + '/api/notifications', { headers: { Authorization: `Bearer ${doctorToken}` } });
+    assert.deepEqual(jwt.decode(state.calls.at(-1).headers['x-branch-scope']).branchIds, ['cn3']);
+  }, account);
+});
+
+test('Notification proxy: admins and owners are never limited, so no proof is sent and a forged one is dropped; Clinic never gets one', async () => {
+  for (const role of ['admin', 'owner']) {
+    await gateway({}, async ({ base, token, state }) => {
+      for (const path of ['/api/notifications', '/api/notifications/unread-count', '/api/appointments']) {
+        const res = await fetch(base + path, { headers: { Authorization: `Bearer ${token}`, 'X-Branch-Scope': 'forged-by-the-client' } });
+        assert.equal(res.status, 200, `${role} ${path}`);
+        assert.equal(state.calls.at(-1).headers['x-branch-scope'], undefined, `${role} ${path}: the client's value is not forwarded`);
+      }
+    }, { role });
+  }
+  await gateway({}, async ({ base, token, state }) => {
+    await fetch(base + '/api/appointments', { headers: { Authorization: `Bearer ${token}`, 'X-Branch-Scope': 'forged-by-the-client' } });
+    assert.equal(state.calls.at(-1).headers['x-branch-scope'], undefined, 'a Clinic request carries no proof, signed or forged');
+  }, { role: 'staff', branchIds: ['cn2'] });
 });
