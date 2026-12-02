@@ -39,6 +39,8 @@ Các rule kiến trúc vẫn giữ nguyên:
 | 2 Core | 763 · 142 ms | ~780 req/s | 0 (đến 2.000 user) |
 | 2 Core + 2 Clinic | 768 · 105 ms | — | 0 |
 
+- Các hàng là các lượt đo riêng, không phải cặp so sánh đối xứng: p95 của cùng một cấu hình lệch 17–24% giữa hai vị trí ở study bridge, và bridge v2 không thấy lợi khi nhân Clinic (H3cl2/H3 p95 đọc 1,204). Đừng dùng 142 → 105 ms làm bằng chứng nhân Clinic có lợi; bảng này không tách riêng tác động của nhân Clinic.
+- Phạm vi "0 lỗi tới 2.000 user": hàng `2 Core` là lượt 28/11 (`20261128T094023Z`, commit `8435aec` trên `main`, 2 Core và 1 Clinic): 0 lỗi tới 2.000 user. Cấu hình `peak` (2 Core + 2 Clinic) ở 28/11 chỉ đo ở 800 user (768 req/s, p95 105 ms, 0 lỗi). Lượt showcase 01/12 (`peak`, `feat/multi-branch-m2`, `9e02cf1`, run `20261201T112143Z`, một lượt) đẩy `peak` tới 2.000 user: 400/800/1.200/1.600/2.000 user cho 396/760/789/757/732 req/s, p95 20/146/716/1.358/2.170 ms, lỗi 0/0/0/0/0,31%. Ở 2.000 user 0,31% là 337 × 503 (`POST appointment` 232, `POST rescue report` 105), back-pressure có chủ đích, 0 lỗi 500, không sai lệch dữ liệu. Trần quan sát khoảng 790 req/s.
 - **Tết** (QS-27): 1.000 chủ nuôi giành 51 phòng-đêm → đúng 51, p95 10 ms, 9/9 kiểm (sau vòng rà soát; 3 kiểm do DB bảo đảm).
 - **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 8/8 kiểm (2 kiểm do DB bảo đảm).
 - **Backup** (QS-30): khôi phục 3 DB trong 12 s, số dòng khớp.
@@ -61,7 +63,7 @@ Một agent rà soát (code-reviewer) đọc lại toàn bộ thay đổi; mỗi
   - Hợp cho các phần chạy theo sự kiện (xử lý ảnh, job hủy giữ chỗ quá hạn), nên để làm hướng phát triển.
 - **Cache-aside:** không chọn. Số đo cho thấy DB còn dư (dưới 0,6 core) và nút cổ chai là event loop. Cache quyền dùng chung lại mâu thuẫn với việc kiểm quyền mới mỗi request (thu hồi phiên có hiệu lực ngay).
 - **Compose trên nhiều host:** không chọn. Phải tự nối mạng giữa các máy và tự phân phối bí mật, mà chưa có test cho các lỗi mới phát sinh.
-- **Kubernetes (FPT Managed Kubernetes hoặc k3s):** để sau. Chuyển các replica sang Deployment, Service và HPA thì kiến trúc giữ nguyên. Quyết định làm hay không trước ngày 2/12/2026; nếu không kịp thì đưa vào hướng phát triển.
+- **Kubernetes (FPT Managed Kubernetes hoặc k3s):** **không chọn** (đã chốt ngày 30/11/2026, trước hạn 02/12/2026). Bài toán thực tế của một phòng khám có tải ngày thường nhỏ (vài request/s) và cao điểm chỉ rơi vào các đợt biết trước 1–2 tuần (Tết, ngày tiêm phòng dại miễn phí, dịch bùng phát). Mô hình một VM với Docker Compose và chế độ co giãn theo mùa (`--size small|peak`) đã đáp ứng ~392 req/s ở `small` và ~768 req/s ở `peak` (lượt 28/11: 0 lỗi ở 800 user; lượt showcase 01/12: 0 lỗi tới 1.600 user, ở 2.000 user 0,31% lỗi 503 do back-pressure, 0 lỗi 500; phạm vi từng lượt ở bullet dưới bảng "Bằng chứng"), giữ đúng mọi bất biến Tết/tiêm dại. Đưa Kubernetes vào bây giờ chỉ tăng chi phí vận hành (control plane, Ingress/cert-manager, StorageClass, PVC) mà không giải quyết thêm vấn đề thực tế nào; chuyển các replica sang `Deployment`, `Service`, `HPA` được giữ lại làm **hướng phát triển** khi mở rộng thành chuỗi nhiều cơ sở cần đa-node/HA.
 - **Bật lại CQRS:** không, xem [ADR-P12](adr-p12-deferred-list-authorization.md).
 
 ## Hệ quả và giới hạn

@@ -1,4 +1,4 @@
-# P7 — Migration và cutover trên stack thử
+# Migration và cutover trên stack thử
 
 Đây là công cụ rehearsal cho **pet-phase2-p1-test**, PostgreSQL loopback:55432.
 Không nhận URL tùy ý hoặc đọc backend/.env. Chuyển dữ liệu/traffic đang dùng cần
@@ -16,8 +16,8 @@ npm run phase2:build
 npm run phase2:up
 npm run phase2:test:migration
 npm run phase2:verify
-# Khi checkpoint, chỉ stop đúng ba container thử, giữ data/volumes:
-node tools/phase2/stop-test.mjs
+# Khi không còn suite dùng hạ tầng; giữ data/volumes:
+docker compose -f deploy/phase2/compose.test.yml stop
 ```
 
 Mỗi lượt P7 tạo source tổng hợp mới bằng composition monolith, ba database đích
@@ -31,12 +31,12 @@ cả ready và unacknowledged; DLQ không rỗng làm suite FAIL và được gi
 `npm run phase2:verify:clean-local` sao chép source tracked và untracked hiện tại
 sang thư mục ignored mới, bỏ .git/.env/node_modules/generated/dist, chạy npm ci,
 npm test, build ba service và P7. Có hash danh sách source và từng kết quả lệnh.
-Đây là cài đặt mới trên cùng máy, chưa phải clone sạch trên máy khác hoặc remote CI.
+Đây là cài đặt mới trên cùng máy; kết quả chỉ bao phủ host/hạ tầng thực sự được dùng.
 
 ## Manifest và dữ liệu
 
 [Manifest từng field](../../phase2-plan/evidence/p7-field-manifest.json) phân loại
-mọi scalar field của 18 model nguồn. Export đối chiếu cả SQL catalog, index, FK,
+mọi scalar field của các model nguồn mà [p7-manifest.mjs](../../tools/phase2/p7-manifest.mjs) khai báo. Export đối chiếu cả SQL catalog, index, FK,
 migration/checksum, sequence, HEAD và hash dirty source. Model/table/field mới
 chưa phân loại phải dừng. IDs, decimal dạng chuỗi, DATE ngày nghiệp vụ, timestamp
 UTC millisecond, array và JSON được giữ; wrapper phân biệt SQL NULL với JSON null.
@@ -101,7 +101,7 @@ Transfer-code sequence nâng tới max của source sequence và các code đã 
 
 Backup dùng pg_dump -Fc nhất quán; pg_restore --no-owner --no-acl
 --exit-on-error --single-transaction vào **DB restore mới**, không --clean/--create.
-Suite export lại cả 18 model và sequence từ restore để đối chiếu chính xác.
+Suite export lại toàn bộ model/sequence thuộc manifest từ restore để đối chiếu chính xác.
 Xem tài liệu PostgreSQL 16 về [pg_dump](https://www.postgresql.org/docs/16/app-pgdump.html)
 và [pg_restore](https://www.postgresql.org/docs/16/app-pgrestore.html).
 
@@ -116,7 +116,7 @@ và sequence USAGE của source app. Lỗi lock timeout thì dừng, không ti�
 Các thao tác import/freeze/rollback/open/pause/forward-fix giữ advisory lock nguồn
 chung xuyên các transaction DB. Ledger source điều khiển LEGACY→FROZEN→IMPORTED.
 Switch gateway sang đích vẫn maintenance, target app chỉ có SELECT bảng sở hữu.
-Smoke đọc dùng RS256/kid và năm credential nội bộ P6; token HS256 cũ phải login lại.
+Smoke đọc dùng RS256/kid và scoped credential nội bộ; token HS256 cũ phải login lại.
 Suite kiểm redaction/owner scope, phân trang, hóa đơn paid và thông báo read.
 
 **Trước mở ghi đích:** giữ gateway maintenance, drain/dừng workers đích;
@@ -137,7 +137,4 @@ snapshot cũ hoặc đổi route về nguồn. Chưa có reverse migration đư�
 Suite tạo invoice/medical mới rồi thực hiện đường này và kiểm dữ liệu không mất/trùng;
 SQL barrier cũng kiểm pause/forward-fix tranh chấp không làm ledger khác quyền ghi.
 
-G3/P7 là rehearsal dữ liệu tổng hợp trên schema nguồn hiện tại. Dữ liệu thực,
-upgrade từ dump/schema cổ khác, đối chiếu máy khác/remote CI, HA/storage/mail/ngân hàng
-thật và capacity P8 chưa được kiểm chứng. [Evidence](../../phase2-plan/evidence/p7-migration-cutover.md)
-và [STATUS](../../phase2-plan/STATUS.md) ghi kết quả thực tế.
+Rehearsal dùng dữ liệu tổng hợp và schema nguồn hiện tại. Dump từ schema khác hoặc model/field mới cần kiểm phân loại trong manifest trước khi nhập. Suite này không tự chứng nhận chuyển dữ liệu thật, HA, phục hồi object storage, thanh toán/mail thật hoặc capacity. Tiêu chí kiểm nằm ở [validation](../../phase2-plan/04-validation-and-cutover.md); mỗi lượt phải giữ source hash, command/exit và artifact riêng.

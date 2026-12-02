@@ -426,7 +426,7 @@ test('classifier on real Prisma errors: a raw-query deadlock, serialization fail
   assert.equal(syntax.meta.code,'42601');assert.equal(isTransientFailure(syntax),false);
 });
 
-// M1 multi-branch invariants (phase2-plan/multi-clinic-expansion-spec.md §4 M1.5), on the real Core + two Clinic processes.
+// M1 multi-branch invariants (docs/phase2-architecture/11-application-behavior.md), on the real Core + two Clinic processes.
 // Own pets and an own day, so the slots the other tests booked never interfere.
 test('M1 multi-branch: capacity per branch, pet chain-wide, branch in the request identity, immutable branch_id, inactive branch without a breaker trip, activity per branch',async t=>{
   const cn='mb-'+run.slice(0,8),off='mb-off-'+run.slice(0,8),ghost='mb-none-'+run.slice(0,8),branchName='Chi nhánh '+run;

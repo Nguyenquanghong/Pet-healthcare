@@ -24,6 +24,6 @@ flowchart LR
 | Người nhặt được thú cưng    | Mở trang QR, gửi báo cứu hộ                                                         | Không đăng nhập; chỉ token QR, có rate limit và retry không nhân đôi                     |
 | VNPay                       | Thanh toán trực tuyến                                                               | Tắt mặc định (`VNPAY_ENABLED=false`); không thuộc phạm vi đo Pha 2                       |
 
-**Ngoài phạm vi:** HA/SLA production, object storage riêng cho ảnh, quản trị nhân sự/kho thuốc. Xem [phase2-plan/06 §4](../../phase2-plan/06-functional-nonfunctional-requirements.md).
+**Ngoài phạm vi:** HA/SLA production, quản trị nhân sự/kho thuốc. Xem [phase2-plan/06 §4](../../phase2-plan/06-functional-nonfunctional-requirements.md).
 
 **Nguồn:** [README gốc](../../README.md) (phạm vi nghiệp vụ), [phase2-plan/06](../../phase2-plan/06-functional-nonfunctional-requirements.md) (FR01–FR10, NFR04).

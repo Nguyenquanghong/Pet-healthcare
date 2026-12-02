@@ -22,6 +22,7 @@ Lượt VM `bridge-m-h-vm-v1`, cùng máy, 100 user closed-loop, khoảng 99 req
 - Lượt VM chạy loopback trên một máy, môi trường có lợi cho H. Chi phí tách ở triển khai thật ít nhất bằng con số này.
 - Lượt v1 chỉ có một phiên VM ở 100 user, chưa đo khi bão hòa. Không suy ra năng lực chịu tải từ các tỷ lệ trên; lượt v2 ở bên dưới đo thêm ở bậc cao.
 - Số VM không so với số Kaggle bằng phép chia.
+- _Làm rõ 01/12/2026:_ bullet thứ hai chỉ nói về môi trường đo (loopback, một máy, không có độ trễ mạng giữa các service); nó không có nghĩa giá của riêng việc tách ít nhất bằng các tỷ lệ H/M. M (`48d01c3`) thiếu các tính năng làm sau (ma trận quyền và kiểm `currentAccount` mỗi request, trigger sức chứa P10/AQ-10, limiter đọc và ghi, idempotency, outbox, DTO giàu hơn), nên tỷ lệ H/M là chi phí của bản tách hiện tại so với M. Giá tách thuần (cùng tính năng, ví dụ Core chế độ legacy so với bản tách trên cùng commit) chưa đo. Câu "monolith thắng ở mọi thao tác đã đo" ở mục 3 đúng cho M so với H như đã đo, nhưng không suy ra monolith hơn toàn diện: ở tải đã đo cả hai nằm dưới ngưỡng QS-10 (H3 cao nhất 148 ms so với 750 ms), tốc độ một mình không quyết định, và điểm gãy của M chưa đo (của bản tách mới quan sát một lượt, xem làm rõ về điểm gãy bên dưới) nên không ngoại suy CPU mỗi request thành năng lực chịu tải (khóa, pool kết nối, dữ liệu, nhân bản cũng quyết định). Hai phía còn chưa kiểm chứng ở triển khai này: tách cho phép chia CPU, RAM và worker theo miền và cô lập kiểu bulkhead; monolith cũng chạy được nhiều replica, queue và worker.
 
 **Về giá trị tuyệt đối:** ở tải đã đo, p95 của H1 khoảng 10 ms, còn ngưỡng read p95 của QS-10 là 750 ms ([08](../../docs/phase2-architecture/08-quality-scenarios.md)). Giá tương đối lớn nhưng chưa đụng ngưỡng chất lượng ở tải này. So sánh này chỉ để thấy bậc độ lớn, vì hai phép đo khác điều kiện.
 
@@ -36,6 +37,7 @@ Lượt VM `bridge-m-h-vm-v1`, cùng máy, 100 user closed-loop, khoảng 99 req
 
 - Giá tương đối vẫn lớn và **tăng theo tải**: M gần như phẳng, H3 bắt đầu xếp hàng ở 800 user (p95 đọc gấp 26,5 lần M). Ở 800 user H3 dùng 4,2 lõi trên 7 lõi server cho khoảng 764 req/s, M dùng 1,06 lõi cho khoảng 797 req/s.
 - Giá tuyệt đối vẫn xa ngưỡng: p95 đọc cao nhất đo được là 148 ms ở 800 user, ngưỡng QS-10 là 750 ms, và không bậc nào bão hòa theo ba dấu hiệu chốt trước. **Chưa biết điểm gãy**; không ngoại suy.
+- _Làm rõ 01/12/2026 (phạm vi của "chưa biết điểm gãy"):_ câu trên đúng cho `bridge-m-h-vm-v2` (12/11, dừng ở 800 user): chưa thấy điểm gãy của M lẫn H3. Showcase 01/12 (cấu hình `peak`, đẩy tới 2.000 user, một lượt, chưa lặp; ghi chú nội bộ, chưa có trong repo) quan sát trần khoảng 790 req/s: 400/800/1.200/1.600/2.000 user cho 396/760/789/757/732 req/s, p95 20/146/716/1.358/2.170 ms, lỗi 0/0/0/0/0,31%. Thông lượng không tăng thêm từ 1.200 user, chỉ có độ trễ tăng, nên điểm gãy của bản tách nằm giữa 800 và 1.200 user. Điểm gãy của M chưa đo, nên vẫn không so được điểm gãy hai bên và không ngoại suy sang tải của chuỗi.
 
 **Cái giá ngoài hiệu năng:** hai pha prepare/commit cho hóa đơn, retry và DLQ, nhiều credential, nhiều migration, và phải chạy Postgres, RabbitMQ, Redis, bucket.
 
@@ -111,5 +113,5 @@ Quay lại không phải là revert về `48d01c3`, vì bản đó thiếu các 
 ## 7. Hệ quả
 
 - Trình bày kiến trúc này như một đánh đổi đã đo, không phải một cải tiến hiệu năng.
-- Nên nói rõ khi trình bày: mỗi lượt VM chỉ một phiên; nhân Core có lợi ở 800 user nhưng chưa biết điểm gãy và chưa tách pool khỏi event loop; nhân Clinic không có lợi; lý do bàn giao chưa kiểm chứng.
+- Nên nói rõ khi trình bày: mỗi lượt VM chỉ một phiên; nhân Core có lợi ở 800 user nhưng chưa biết điểm gãy trong study v2 (phạm vi và quan sát 01/12: xem làm rõ ở mục 2) và chưa tách pool khỏi event loop; nhân Clinic không có lợi; lý do bàn giao chưa kiểm chứng.
 - Khi có lượt đo mới hoặc khi bàn giao H xảy ra, cập nhật bảng ở mục 3.

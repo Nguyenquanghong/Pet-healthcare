@@ -1,8 +1,19 @@
-# Tài liệu dự án Pet Healthcare (NIPOPETO)
+# Tài liệu ứng dụng và kiến trúc NIPOPETO
 
-Thư mục này chứa tài liệu kiến trúc hiện hành của hệ thống Pha 2 để nhóm tham khảo khi phát triển, kiểm thử và demo:
+Repo mô tả chức năng, contract, kiến trúc và cách chạy/kiểm tra hệ thống hiện tại. Nhật ký triển khai, lesson learned, báo cáo từng đợt, prompt và kế hoạch cá nhân được lưu ngoài repo trong workspace local.
 
-- [Kiến trúc hiện hành — Pha 2 (`docs/phase2-architecture/README.md`)](phase2-architecture/README.md): sơ đồ C4, phân quyền dữ liệu (Data Ownership), luồng runtime, triển khai Docker/Nginx, danh mục ADR, kịch bản chất lượng, fitness functions, observability và kịch bản demo 10 phút.
-- [Kế hoạch & bàn giao nhóm Pha 2 (`phase2-plan/README.md`)](../phase2-plan/README.md): hướng dẫn tiếp nhận code (`RECEIVER-START.md`), checklist bàn giao mốc H (`HANDOFF.md`) và phân chia công việc sau mốc H (`POST-H-TASKS.md`).
-- [Runbook chạy và kiểm thử từng miền (`deploy/phase2/README.md`)](../deploy/phase2/README.md): hướng dẫn chạy stack thử nghiệm độc lập cho Core, Clinic, Notification, Billing, Resilience và Migration.
-- [Tổng quan kiến trúc tóm tắt (`kien-truc.md`)](../kien-truc.md) và [Hướng dẫn chạy (`HUONG_DAN_CHAY.md`)](../HUONG_DAN_CHAY.md).
+| Nội dung | Tài liệu |
+| --- | --- |
+| Ứng dụng, vai trò, cấu trúc và chạy nhanh | [README gốc](../README.md) |
+| C4, data ownership, runtime, deployment, ADR và quan sát | [Kiến trúc chi tiết](phase2-architecture/README.md) |
+| Tổng quan hệ thống | [kien-truc.md](../kien-truc.md) |
+| Yêu cầu, contract, consistency và ADR | [Mục lục đặc tả](../phase2-plan/README.md) |
+| Chạy local bằng Docker | [HUONG_DAN_CHAY.md](../HUONG_DAN_CHAY.md) |
+| Chạy/kiểm tra từng miền trên stack thử | [Runbook](../deploy/phase2/README.md) |
+| Triển khai/vận hành VM | [Runbook VM](../deploy/vm/README.md) |
+| Core, frontend và service | [Core](../backend/README.md), [frontend](../frontend/README.md), [Clinic](../services/clinic/README.md), [Notification](../services/notification/README.md) |
+| Contract REST | [Core OpenAPI](../backend/openapi.json), [Clinic OpenAPI](../services/clinic/openapi.json), [Notification OpenAPI](../services/notification/openapi.json) |
+| Kiểm tra thủ công | [Checklist](../MANUAL_TEST_CHECKLIST.md) |
+| Đo tải và công cụ benchmark | [Hướng dẫn](../benchmarks/phase2/README.md) |
+
+Quyết định kiến trúc còn hiệu lực được giữ cùng lý do, tradeoff và giới hạn kỹ thuật. Kết quả kiểm thử/benchmark cũ chỉ xác nhận phiên bản đã đo; dùng công cụ/check hiện có để xác minh phiên bản đang chạy.

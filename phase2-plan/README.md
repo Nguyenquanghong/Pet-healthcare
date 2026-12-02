@@ -1,42 +1,18 @@
-# Pha 2 — Bộ tài liệu thiết kế, kiểm chứng và bàn giao nhóm
+# Tham chiếu ứng dụng và kiến trúc hiện hành
 
-Bộ tài liệu này định nghĩa kiến trúc, hợp đồng giao tiếp (API/event), quy trình kiểm chứng và hướng dẫn bàn giao nhóm cho hệ thống **Pet Healthcare (NIPOPETO) Pha 2**. Tiến độ thực thi và bằng chứng kiểm thử tổng hợp nằm tại [STATUS.md](STATUS.md).
+Thư mục giữ tên `phase2-plan` để các liên kết ADR, test và công cụ còn tương thích. Nội dung dùng chung ở đây gồm ranh giới hệ thống, hợp đồng, yêu cầu và cách kiểm chứng của mã hiện tại.
 
-## 1. Phạm vi kiến trúc Pha 2
+| Tài liệu | Nội dung |
+| --- | --- |
+| [Kiến trúc](01-architecture.md) | Ba service, đường request, quyền sở hữu và shared packages |
+| [Contract và nhất quán](02-contracts-and-consistency.md) | OpenAPI, sự kiện, quyền truy cập và invariant I01–I12 |
+| [Kiểm chứng và di trú](04-validation-and-cutover.md) | Các lệnh kiểm tra và runbook chuyển dữ liệu |
+| [Yêu cầu FR/NFR](06-functional-nonfunctional-requirements.md) | Hành vi bắt buộc, mục tiêu định lượng và giới hạn |
+| [Giao thức đo](07-benchmark-protocol.md) | Policy, workload, mẫu đo và cách đánh giá |
+| [Danh mục ADR](../docs/phase2-architecture/07-adr-index.md) | Quyết định còn chi phối hệ thống; xem trạng thái từng ADR |
 
-Hệ thống gồm ba service nghiệp vụ độc lập: **Core**, **Clinic & Scheduling**, và **Notification**:
+Mô tả chi tiết nằm ở [bộ kiến trúc](../docs/phase2-architecture/README.md), [chức năng và đa chi nhánh](../docs/phase2-architecture/11-application-behavior.md), [hướng dẫn chạy](../HUONG_DAN_CHAY.md) và [runbook vận hành](../deploy/phase2/README.md).
 
-- Giữ nền tảng React / TypeScript / Express / Prisma / PostgreSQL; mỗi service sở hữu schema và database/role riêng biệt.
-- Bổ sung **RabbitMQ** (outbox → topic exchange → inbox, retry qua delay queue → DLQ, queue ưu tiên riêng cho thu hồi phiên) và **Redis** (shared rate-limiting).
-- **Clinic** sở hữu lịch khám, lịch Spa, bệnh án, ảnh y tế (Claim Check + Valet Key qua S3/MinIO) và tổng hợp hoạt động khám.
-- **Core** sở hữu tài khoản, hồ sơ chủ nuôi/thú cưng, lưu trú khách sạn (Hotel), hóa đơn/thanh toán (Billing saga) và đóng vai trò API Gateway chuyển tiếp sang Clinic/Notification qua `ServiceProxy` có Circuit Breaker.
-- **Notification** sở hữu hộp thư thông báo, mẫu thông báo theo loại sự kiện, xử lý bất đồng bộ qua consumer/inbox/DLQ.
+ADR lưu bối cảnh và hệ quả của quyết định; một số ADR có trạng thái superseded hoặc rejected. Chúng không mô tả một tính năng đang bật chỉ vì mã thử nghiệm từng tồn tại. Đặc biệt, runtime Clinic đọc bảng nguồn; projection CQRS đã được loại bỏ theo [ADR-CQRS-06](cqrs/evidence/adr-cqrs-06.md).
 
-## 2. Thứ tự đọc dành cho thành viên nhóm
-
-| Tài liệu                                                                                   | Mục đích                                                                                                            |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| [RECEIVER-START.md](RECEIVER-START.md)                                                     | **Điểm bắt đầu khi nhận code**: chuẩn bị môi trường, lệnh dựng stack thử và chạy bộ test xác minh theo từng vai trò |
-| [HANDOFF.md](HANDOFF.md)                                                                   | Checklist bàn giao mốc H, gói bàn giao tối thiểu và quy tắc làm việc nhóm sau khi tách service                      |
-| [POST-H-TASKS.md](POST-H-TASKS.md)                                                         | Bảng việc duy nhất của nhóm sau mốc H: vai trò, người nhận, hạn, trạng thái, bằng chứng                             |
-| [01-architecture.md](01-architecture.md)                                                   | Ranh giới 3 service, quyền sở hữu dữ liệu, sơ đồ kiến trúc, ADR và cấu trúc monorepo                                |
-| [02-contracts-and-consistency.md](02-contracts-and-consistency.md)                         | Hợp đồng API công khai/nội bộ, event schema, outbox/inbox, giao thức hóa đơn (prepare/commit/release) và phân quyền |
-| [03-delivery-plan.md](03-delivery-plan.md)                                                 | Lộ trình triển khai P0–P7, mốc bàn giao H và kế hoạch kiểm chứng P8 cùng nhóm                                       |
-| [04-validation-and-cutover.md](04-validation-and-cutover.md)                               | Ma trận kiểm thử, diễn tập di trú dữ liệu (migration/cutover/rollback) và kịch bản demo bảo vệ                      |
-| [06-functional-nonfunctional-requirements.md](06-functional-nonfunctional-requirements.md) | Yêu cầu chức năng (FR) và phi chức năng (NFR), tiêu chí nghiệm thu và ánh xạ vào test tự động                       |
-| [07-benchmark-protocol.md](07-benchmark-protocol.md)                                       | Ngưỡng định lượng NFR01–NFR12 và giao thức đo tải đối chứng                                                         |
-| [STATUS.md](STATUS.md)                                                                     | Bảng trạng thái triển khai chi tiết và lịch sử bằng chứng P0–P7                                                     |
-| [SOURCES.md](SOURCES.md)                                                                   | Nguồn tham chiếu kỹ thuật và phạm vi kiểm chứng                                                                     |
-
-## 3. Liên kết nhanh tới tài liệu kiến trúc & vận hành liên quan
-
-- **Kiến trúc hiện hành chi tiết (C4, Data Ownership, Runtime Flows, Deployment, ADR Index, Observability, Demo 10 phút)**: [`../docs/phase2-architecture/README.md`](../docs/phase2-architecture/README.md)
-- **Runbook chạy và kiểm thử từng miền trên Docker**: [`../deploy/phase2/README.md`](../deploy/phase2/README.md)
-- **Tổng quan sơ đồ hệ thống**: [`../kien-truc.md`](../kien-truc.md)
-- **Danh mục quyết định kiến trúc (ADR)**: [`../docs/phase2-architecture/07-adr-index.md`](../docs/phase2-architecture/07-adr-index.md) và thư mục [`architecture-work/`](architecture-work)
-
-## 4. Quy tắc phối hợp trong nhóm
-
-- Mỗi thành viên làm việc trên nhánh riêng theo phạm vi sở hữu trong [POST-H-TASKS.md](POST-H-TASKS.md).
-- Không tự ý thay đổi contract/schema/event xuyên service (`packages/contracts`), xóa migration hoặc sửa shared lockfile/`docker-compose*.yml` khi chưa qua bước review tích hợp.
-- Trước khi tạo PR hoặc bàn giao kết quả, chạy `npm run arch:check` và các suite kiểm thử thuộc phạm vi phụ trách theo hướng dẫn trong [RECEIVER-START.md](RECEIVER-START.md).
+Các JSON policy, fixture và manifest mà công cụ đọc vẫn thuộc source. Các báo cáo thử nghiệm, nhật ký, kế hoạch công việc, handoff phiên, kinh nghiệm và tài liệu ôn bảo vệ được lưu ngoài repo. Kết quả của một lượt chạy chỉ có giá trị với đúng source, cấu hình và phạm vi được ghi trong artifact của lượt đó.
