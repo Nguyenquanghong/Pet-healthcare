@@ -504,6 +504,13 @@ v(k["branch_mismatch"]==0 and k["missing_id"]==0, "every 201 echoed its branch a
 fi
 
 ensure_branches "$LOAD_BRANCHES"
+if [ "$ROUTE" = clinic-direct ]; then
+  # Before any load: the same requests through the gateway (Clinic direct) and through Core, from inside the network
+  # (Core is not published). A wrong answer on the new route stops the run: nothing is measured on a broken path.
+  echo "== route probe (gateway vs Core)"
+  docker run --rm --network "${PROJECT}_default" --cpuset-cpus "$GEN_CPUS"     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly"     node:24-bookworm-slim node /load/route-probe.mjs http://frontend:8080 "http://api:$(env_get PORT | grep . || echo 5000)"     > "$OUT/route-probe.txt" 2>&1 || { cat "$OUT/route-probe.txt"; fail "route probe failed; see $OUT/route-probe.txt"; }
+  tail -n 1 "$OUT/route-probe.txt"
+fi
 echo "== fixture: $USERS owners through the API"
 docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
