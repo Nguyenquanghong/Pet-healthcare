@@ -1,0 +1,10 @@
+# Load project (pet-load) only, never the demo: run.sh --route clinic-direct. The gateway sends Clinic's prefixes straight to
+# the clinic-gateway balancer (frontend.clinic-direct.conf.template) instead of through Core. Compose merges a service's
+# volumes by container path, so this mount replaces the demo gateway's template.
+services:
+  frontend:
+    volumes:
+      - ./deploy/vm/load/frontend.clinic-direct.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      clinic-gateway:
+        condition: service_healthy

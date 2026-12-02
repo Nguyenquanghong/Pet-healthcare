@@ -13,6 +13,9 @@
 #   sudo VAX_BRANCHES=4 bash deploy/vm/load/run.sh --scenario vaccine   # the same rush spread over 4 branches
 #   sudo bash deploy/vm/load/run.sh --scenario hotspot       # a rush at main: is cn2 slowed? (branch-hotspot.mjs, HOT_* env)
 #   sudo bash deploy/vm/load/run.sh --scenario spillover     # main full: refused owners booked at cn2 (branch-spillover.mjs, SPILL_* env)
+#   sudo bash deploy/vm/load/run.sh --route clinic-direct --clinic 3   # A/B of the Core hop: Clinic's prefixes go from the
+#                                                            # gateway straight to the Clinic balancer (frontend.clinic-direct.conf.template);
+#                                                            # --clinic N (1-4) sets the Clinic instances, Core stays at --size
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
@@ -27,10 +30,14 @@ SIZE=peak
 SERVER_CPUS_ARG=
 ARCH=split
 FAULT=none
+ROUTE=core
+CLINIC_N=
 while [ $# -gt 0 ]; do
   case "$1" in
     --scenario) SCENARIO=${2:-}; shift 2 ;;
     --arch) ARCH=${2:-}; shift 2 ;;
+    --route) ROUTE=${2:-}; shift 2 ;;
+    --clinic) CLINIC_N=${2:-}; shift 2 ;;
     --fault) FAULT=${2:-}; shift 2 ;;
     --size) SIZE=${2:-}; shift 2 ;;
     --server-cpus) SERVER_CPUS_ARG=${2:-}; shift 2 ;;
@@ -61,9 +68,15 @@ FAULT_AT=${FAULT_AT:-240} FAULT_SECONDS=${FAULT_SECONDS:-30}
   || { echo "--arch split|legacy, --fault none|clinic-lock|clinic-restart, FAULT_AT/FAULT_SECONDS seconds" >&2; exit 2; }
 [ "$SCENARIO" = steps ] || [ "$ARCH$FAULT" = splitnone ] || { echo "--arch legacy and --fault are for the steps run only" >&2; exit 2; }
 [ "$ARCH" = split ] || [ "$LOAD_BRANCHES" = 1 ] || { echo "--arch legacy has no branch capacity: use LOAD_BRANCHES=1" >&2; exit 2; }
+# The Core-hop A/B (02/12/2026): --route clinic-direct takes Core out of the clinical path only; --clinic N changes the
+# Clinic instances alone. Both are for the split architecture (legacy has no Clinic).
+[[ "$ROUTE" =~ ^(core|clinic-direct)$ ]] || { echo "--route core|clinic-direct" >&2; exit 2; }
+[ -z "$CLINIC_N" ] || [[ "$CLINIC_N" =~ ^[1-4]$ ]] || { echo "--clinic 1..4" >&2; exit 2; }
+[ "$ARCH" = split ] || [ "$ROUTE$CLINIC_N" = core ] || { echo "--route and --clinic are for --arch split" >&2; exit 2; }
 
 EXTRA=deploy/vm/load/docker-compose.load.yml
 [ "$ARCH" = legacy ] && EXTRA="$EXTRA deploy/vm/load/docker-compose.legacy.yml"
+[ "$ROUTE" = clinic-direct ] && EXTRA="$EXTRA deploy/vm/load/docker-compose.clinic-direct.yml"
 export PROJECT=pet-load ENV_FILE=.env.load CORE_DB_PORT=55432 PET_NET_PREFIX=10.231.250 FRONTEND_BIND=127.0.0.1 \
   EXTRA_COMPOSE="$EXTRA" GRAFANA_PORT=3001   # the demo's Grafana keeps 3000
 . deploy/vm/lib.sh
@@ -131,6 +144,12 @@ echo "== pet-load stack"
 bash deploy/vm/install.sh --public-url "$BASE" --size "$SIZE" --image-port 8334 --skip-docker-install > "$OUT/install.log" 2>&1 \
   || { tail -n 30 "$OUT/install.log"; fail "pet-load did not start; see $OUT/install.log"; }
 grep -E '^(ok|FAIL)' "$OUT/install.log"
+if [ -n "$CLINIC_N" ]; then
+  # Only the Clinic instances change; Core keeps the count of --size. --wait: every instance healthy before the load.
+  echo "== $CLINIC_N Clinic instance(s), $(env_get CORE_API_REPLICAS) Core"
+  env_set CLINIC_API_REPLICAS "$CLINIC_N"
+  compose up -d --wait clinic-api >> "$OUT/install.log" 2>&1 || fail "Clinic did not scale to $CLINIC_N; see $OUT/install.log"
+fi
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
 if [ "$ARCH" = legacy ]; then
   # Core already serves the clinical routes; the Clinic containers only had to start for the dependency chain. Stopped,
@@ -498,7 +517,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,"branches":$LOAD_BRANCHES,
  "arch":"$ARCH","fault":"$FAULT","fault_at":$FAULT_AT,"fault_seconds":$FAULT_SECONDS,"user_groups":$([ "$FAULT" = none ] && echo false || echo true),
- "size":"$SIZE","generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
+ "size":"$SIZE","route":"$ROUTE","core_replicas":$(env_get CORE_API_REPLICAS),"clinic_replicas":$(env_get CLINIC_API_REPLICAS),"generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
  "workload":"PCN mix with bridge booking grid (deploy/vm/load/locustfile.py)","limits":"per-IP and per-QR limits raised (docker-compose.load.yml); per-account limits default"}
@@ -570,6 +589,19 @@ kill "$SAMPLER" 2>/dev/null || true; SAMPLER=
 
 echo "== report"
 python3 -I "$LOAD_DIR/analyze.py" "$OUT" | tee "$OUT/summary.txt"
+# How much the clinical path still leans on Core when the gateway skips it: Core's /internal calls (Clinic's directory
+# checks, and any other service call) against Clinic's requests over the load window, from Prometheus.
+if [ "$ARCH" = split ]; then
+  WINDOW=$(( $(date +%s) - $(cut -d. -f1 "$OUT/start.txt") ))
+  prom() {
+    compose exec -T prometheus wget -qO- "http://127.0.0.1:9090/api/v1/query?query=$(python3 -I -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$1")" 2>/dev/null       | python3 -I -c 'import json,sys;r=json.load(sys.stdin)["data"]["result"];print(round(float(r[0]["value"][1])) if r else 0)' 2>/dev/null || echo n/a
+  }
+  {
+    echo "INFO route $ROUTE, $(env_get CORE_API_REPLICAS) Core + $(env_get CLINIC_API_REPLICAS) Clinic"
+    echo "INFO Core /internal calls during the load: $(prom "sum(increase(pet_http_duration_seconds_count{job=\"core\",route=\"/internal/:scope\"}[${WINDOW}s]))")"
+    echo "INFO Clinic requests during the load: $(prom "sum(increase(pet_http_duration_seconds_count{job=\"clinic\",route!~\"/health.*|/metrics\"}[${WINDOW}s]))")"
+  } | tee -a "$OUT/summary.txt"
+fi
 # Where the load's bookings (the 2099+ grid) landed, per branch, and whether any slot went above its capacity.
 if [ "$ARCH" = split ]; then
   compose exec -T clinic-postgres psql -U clinic -d nipopeto_clinic -tA -F ' ' -c \
