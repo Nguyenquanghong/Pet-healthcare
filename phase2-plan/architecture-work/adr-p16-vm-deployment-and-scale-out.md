@@ -80,6 +80,77 @@ Thiết kế: VM 8 vCPU, `peak` (2 Core), Clinic 1/2/3, mỗi ô 2 lượt, vòn
 - Nhưng trên một VM 8 vCPU, tổng CPU (~87%) là trần: tốt nhất (10 s, 3 Clinic) chỉ hơn khi tắt khoảng 3%; với 1 Clinic, bật làm chậm 20–30% vì Clinic thêm việc đọc/ghi bản sao. Thời hạn 2 s quá ngắn so với nhịp đọc của mỗi người dùng nên ít trúng.
 - Kết luận: không bật trước buổi bảo vệ; lợi ích chỉ có thể thấy khi Clinic chạy trên máy riêng (chưa đo).
 
+## Hiệu quả của đa chi nhánh: A, B, C (01/12)
+
+Ba bài, tiêu chí chốt trước khi chạy. VM 8 vCPU, `pet-load`, `--size peak` (2 Core, 2 Clinic), server CPU 1–7, generator CPU 0, DB reset trước mỗi lượt; code `feat/multi-branch-m2` `4751880`, công cụ đo `df4f4cf`. Mọi chi nhánh dùng chung service và DB. Không bài nào so với monolith (legacy không có sức chứa theo chi nhánh).
+
+**A. Đặt dồn: 1 chi nhánh so với 4 chi nhánh.** `--scenario vaccine`, 2.000 chủ nuôi trong 10 s (`VAX_USERS=2000 VAX_BURST_SECONDS=10 VAX_DOUBLE=200 VAX_RETRY=100 VAX_RELEASE=4 VAX_REFILL=200`), `VAX_BRANCHES=1` hoặc `4`, 10 lượt xen kẽ 1,4,4,1,1,4,4,1,1,4. Chỉ số chính: p99 của đợt đặt đầu (`wave1`). Kiểm định Mann-Whitney U chính xác, một phía, α = 0,05.
+
+| Lượt | Thư mục | Chi nhánh | Nhận (201) | p50 | p95 | p99 (ms) |
+|---|---|---|---|---|---|---|
+| a1 | `20261201T194105Z` | 1 | 38 | 11 | 34 | 120 |
+| a2 | `20261201T194331Z` | 4 | 152 | 11 | 29 | 63 |
+| a3 | `20261201T194604Z` | 4 | 152 | 12 | 28 | 111 |
+| a4 | `20261201T194837Z` | 1 | 38 | 11 | 34 | 144 |
+| a5 | `20261201T195103Z` | 1 | 38 | 12 | 52 | 157 |
+| a6 | `20261201T195335Z` | 4 | 152 | 11 | 29 | 60 |
+| a7 | `20261201T195608Z` | 4 | 152 | 11 | 26 | 49 |
+| a8 | `20261201T195840Z` | 1 | 38 | 11 | 32 | 83 |
+| a9 | `20261201T200113Z` | 1 | 38 | 12 | 33 | 131 |
+| a10 | `20261201T200344Z` | 4 | 152 | 12 | 32 | 81 |
+
+- 10/10 lượt hợp lệ, mọi kiểm đúng sức chứa PASS, 0 lỗi 5xx.
+- p99: trung vị 131 ms (83–157) với 1 chi nhánh, 63 ms (49–111) với 4 chi nhánh; U = 1, **p = 2/252 ≈ 0,008**. Kết luận theo tiêu chí: 4 chi nhánh tốt hơn, dù ghi gấp 4 lần (152 so với 38 lịch).
+- Các lượt chồng lên nhau (lượt 1 chi nhánh tốt nhất 83 ms tốt hơn lượt 4 chi nhánh tệ nhất 111 ms): phân bố dịch chuyển, không phải mọi lượt tách biệt. Giải thích khả dĩ là ít tranh chấp khóa trên dòng slot hơn (76 dòng thay vì 19); nguyên nhân này chưa đo trực tiếp. Đây không phải năng lực chịu tải.
+
+**B. Dồn đặt lịch ở `main` có làm chậm `cn2` không** (`--scenario hotspot`). Tải nền 40 chủ nuôi mỗi chi nhánh trong 210 s; ở t = 90 s, 2.000 chủ nuôi đặt một ngày ở `main` trong 10 s. Chấm từng thao tác của `cn2`: lỗi ≤ 1%, p95 ≤ max(2 × trước, trước + 30 ms), throughput ≥ 80%.
+
+| Lượt | Thư mục | `cn2` | p95 của `cn2`, trước → trong (ms): GET lịch / GET availability / POST đặt |
+|---|---|---|---|
+| b1 | `20261201T201423Z` | ISOLATED | 11,8 → 20,6 / 10,5 → 26,0 / 17,5 → 28,2 |
+| b2 | `20261201T202005Z` | ISOLATED | 11,2 → 20,7 / 9,5 → 16,0 / 17,2 → 30,2 |
+| b3 | `20261201T202558Z` | ISOLATED | 11,8 → 25,6 / 9,9 → 14,9 / 16,5 → 28,0 |
+
+- Mỗi lượt: 2.000/2.000 request được trả lời trong 10,0 s (38 mã 201, 1.962 mã 409); `main` đầy đúng 38; 0 slot vượt sức chứa. Trong cửa sổ dồn, `cn2` lỗi 0%, throughput 97–106%.
+- Đọc đúng mức: p95 của `cn2` vẫn tăng 1,5–2,6 lần (thêm 5–16 ms); `main` tăng tương tự. `cn2` không bị kéo chậm **vì hệ thống còn dư ở mức tải này**, không phải vì có cô lập theo chi nhánh. Không ngoại suy cho đợt dồn lớn hơn trần chung.
+
+**C. Khách bị `main` từ chối có được `cn2` nhận không** (`--scenario spillover`). Mỗi chi nhánh 38 chỗ cho ngày D. Khách nhận 409 ở `main` thì đọc availability của `cn2` rồi đặt, tối đa 4 lần.
+
+| Lượt | Thư mục | N | `main` nhận | Bị từ chối | `cn2` nhận | Tới khi có lịch, p50 / p95 (ms) |
+|---|---|---|---|---|---|---|
+| c1 | `20261201T203151Z` | 60 | 38 | 22 | 22 (100%) | 30 / 54 |
+| c2 | `20261201T203403Z` | 300 | 38 | 262 | 38 (`cn2` đầy) | 38 / 65 |
+| c3 | `20261201T203612Z` | 300 | 38 | 262 | 38 (`cn2` đầy) | 31 / 50 |
+| c4 | `20261201T203826Z` | 60 | 38 | 22 | 22 (100%) | 29 / 45 |
+
+- 4/4 PASS: 0 vượt sức chứa, không ai có hai lịch ngày D trên cả hai chi nhánh, số 201 khớp DB theo chi nhánh, 0 lỗi 5xx.
+- Số khách được phục vụ tăng là sức chứa nghiệp vụ cộng thêm. Điều được kiểm là luồng chuyển chi nhánh đúng và nhanh dưới tranh chấp. Việc chuyển do client (script) làm; giao diện chưa tự gợi ý chi nhánh còn chỗ.
+
+## Co giãn không gián đoạn: thử "rút khỏi proxy trước rồi mới dừng" (02/12), không gộp
+
+Bản hiện hành (`82c3ad3`) đổi số replica rồi restart `clinic-gateway` và `frontend`. Lượt trên demo 02/12: `peak → small` 18 request lỗi trong khoảng 20 s, `small → peak` 1 lỗi ([hỏi đáp câu 11](../../docs/phase2-architecture/14-bao-ve-hoi-dap.md)).
+
+Prototype `codex/demo-resize-drain` (`876d8c2`, chưa gộp) đổi thứ tự:
+- Khi giảm: ghim pool nginx vào các replica giữ lại, reload, **chờ mọi worker nginx cũ thoát**, rồi mới `docker stop` đúng ID dư.
+- Khi tăng: tạo replica mới, chờ healthy, rồi mới mở rộng pool.
+- Để rút được Core khỏi cả lời gọi ngược, `CORE_SERVICE_URL` của Clinic API/worker và Notification API chuyển từ DNS `api` sang cổng nội bộ 5000 của `clinic-gateway`.
+
+Đo trên `pet-load` (demo vẫn chạy, không có tải nền): 3 vòng `peak → small → peak`, hai probe `GET /api/appointments` có xác thực (đi Core → Clinic), mỗi 500 ms và mỗi 150 ms.
+
+| | `82c3ad3` (demo) | `876d8c2` (`pet-load`) |
+|---|---|---|
+| `peak → small` | 18 lỗi, ~20 s | 0 lỗi; lệnh xong sau 9 s (cả 3 vòng) |
+| `small → peak` | 1 lỗi | 0 lỗi; 20 s (cả 3 vòng) |
+| Tổng mẫu probe | — | 4.422 request, 0 lỗi, 0 lần chậm hơn 1 s |
+
+Không gộp, vì hai lý do:
+1. **Quy trình chưa chạy được như đã viết.** Lần install bảo trì không `--size` (bắt buộc trước lần resize đầu) build lại toàn bộ từ cache nhưng vẫn ra image ID mới. Compose không tạo lại `api`/`clinic-api`, nên bước kiểm image của resize từ chối mọi lần ("deployed image tag changed"). Lần từ chối là an toàn (0 lỗi, không replica nào bị dừng) nhưng không co được. Lượt đo trên phải tạo lại container bằng tay trước.
+2. **Cái giá nằm trên chặng hẹp nhất.** Mọi `POST /internal/directory/authorize`, một lần cho mỗi request Clinic, đi thêm một hop nginx, kể cả khi không resize. Đây chính là chặng mà [A/B chặng Core](#ab-chặng-core-trên-đường-đi-của-clinic-0212) xác định là nút nghẽn. Chi phí của hop này chưa đo.
+
+Quyết định: giữ `82c3ad3` và đổi replica trong giờ bảo trì. Đổi một thao tác làm vài lần mỗi năm (trước và sau Tết, đợt tiêm) lấy một hop thường trực trên chặng nghẽn là không có lợi ở quy mô này. Co không gián đoạn đòi hỏi rút endpoint khỏi **mọi** bên gọi, không chỉ gateway. Kubernetes làm sẵn việc này qua Service, readiness và EndpointSlice, nên nó vẫn là hướng phát triển. Chuyển sang Kubernetes cũng không tự xóa chặng authorize đồng bộ.
+
+Giới hạn: probe chỉ có GET, tải nhẹ (~9 request/s), một VM. Kết quả không chứng minh không mất request ghi hay không mất request dưới tải cao. Log thô nằm trên VM (`/home/ubuntu/drain-test/`), không nằm trong repo.
+
 ## Rà soát độc lập sau khi triển khai (28/11)
 
 Một agent rà soát (code-reviewer) đọc lại toàn bộ thay đổi; mỗi phát hiện được kiểm chứng trước khi sửa, và mỗi chặng sửa là một commit riêng.
