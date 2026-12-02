@@ -6,6 +6,7 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 const futureDay = () => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 
 async function fixture(context: BrowserContext, branchIds?: string[], active = ['main', 'cn2', 'cn3']) {
+  const date = futureDay();
   const owner = { id: 'branch-owner', role: 'owner', fullName: 'Khách Chi Nhánh', phone: '0900000002' };
   const pet = { id: 'branch-pet', ownerId: owner.id, name: 'Bông', species: 'cat', breed: 'Mèo ta', gender: 'female', ageLabel: '', healthStatus: 'healthy', allergies: [] };
   const state = { availability: [] as string[], posts: [] as Array<Record<string, unknown>> };
@@ -47,8 +48,8 @@ async function fixture(context: BrowserContext, branchIds?: string[], active = [
   await page.getByRole('button', { name: 'Tạo lịch khám / Spa' }).click();
   await page.locator('#reception-owner').selectOption(owner.id);
   await page.locator('#reception-pet').selectOption(pet.id);
-  await page.locator('#reception-date').fill(futureDay());
-  return { page, state };
+  await page.locator('#reception-date').fill(date);
+  return { page, state, date };
 }
 
 test('a time that is full at the newly chosen branch is cleared instead of failing on submit', async ({ context }) => {
@@ -66,7 +67,7 @@ test('a time that is full at the newly chosen branch is cleared instead of faili
 });
 
 test('staff limited to branches book at their first branch and are offered only those', async ({ context }) => {
-  const { page, state } = await fixture(context, ['cn2', 'cn3']);
+  const { page, state, date } = await fixture(context, ['cn2', 'cn3']);
   const branch = page.locator('#reception-branch');
   await expect(branch).toHaveValue('cn2');
   await expect(branch.locator('option')).toHaveText(['Chi nhánh 2', 'Chi nhánh 3']);
@@ -77,7 +78,7 @@ test('staff limited to branches book at their first branch and are offered only 
   await page.getByRole('button', { name: 'Xác nhận tạo lịch' }).click();
   await expect(page.getByText('Đã tạo lịch ở trạng thái Chờ xác nhận.', { exact: false })).toBeVisible();
   expect(state.posts).toHaveLength(1);
-  expect(state.posts[0]).toMatchObject({ petId: 'branch-pet', date: futureDay(), time: '09:30', branchId: 'cn2' });
+  expect(state.posts[0]).toMatchObject({ petId: 'branch-pet', date, time: '09:30', branchId: 'cn2' });
 });
 
 test('a scoped staff member whose first branch is suspended books at the next active one', async ({ context }) => {

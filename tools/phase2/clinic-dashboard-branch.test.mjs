@@ -7,7 +7,10 @@ import { bootstrap } from '../../services/clinic/dist/infrastructure/persistence
 // Medical records follow the pet chain-wide, as there. The fake transaction evaluates each where-clause against
 // in-memory rows. No Docker; needs `npm run build -w @nipopeto/clinic` (reads services/clinic/dist).
 
-const today = new Date(`${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}T00:00:00Z`);
+// Pin the business clock as well as the rows: module-load "today" alone races
+// queries at midnight. This instant also checks the UTC/Vietnam year boundary.
+test.beforeEach(t => t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T17:00:00Z') }));
+const today = new Date('2027-01-01T00:00:00Z');
 const later = new Date(today.getTime() + 3 * 86400_000);
 const row = (id, branchId, ownerId, appointmentDate, status) => ({
   id, branchId, ownerId, petId: `pet-${ownerId}`, appointmentDate, appointmentTime: '09:00', status,

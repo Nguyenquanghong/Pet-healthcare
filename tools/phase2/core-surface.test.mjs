@@ -700,16 +700,24 @@ async function saga() {
 }
 
 // ---- run everything, then compare ------------------------------------------------------------------------
-for (const cfg of CONFIGS) {
-  let inst = await boot(cfg);
-  try { await sweep(inst); } finally { await inst.close(); }
-  inst = await boot(cfg);
-  try {
-    await middleware(inst); await accounts(inst); await errors(inst); await health(inst);
-    await directory(inst); await authorizeSend(inst); await billing(inst);
-  } finally { await inst.close(); }
+// Dynamic HTTP timestamps must never drift into the fixed 2030 fixtures' scrub
+// window (notably the tombstone golden). Only this fake-DB HTTP harness is frozen;
+// saga() below installs and restores its own deterministic clock.
+mock.timers.enable({apis: ['Date'], now: Date.parse('2026-12-02T03:00:00Z')});
+try {
+  for (const cfg of CONFIGS) {
+    let inst = await boot(cfg);
+    try { await sweep(inst); } finally { await inst.close(); }
+    inst = await boot(cfg);
+    try {
+      await middleware(inst); await accounts(inst); await errors(inst); await health(inst);
+      await directory(inst); await authorizeSend(inst); await billing(inst);
+    } finally { await inst.close(); }
+  }
+  startup();
+} finally {
+  mock.timers.reset();
 }
-startup();
 await saga();
 
 const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')).stable;

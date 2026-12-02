@@ -8,7 +8,10 @@ import { clinicalBootstrap } from "../dist/src/legacy/infrastructure/persistence
 // to a scoped staff member's or doctor's branches, as the hotel figures already did; medical records stay chain-wide
 // (they follow the pet). The fake transaction evaluates each where-clause against in-memory rows (no database).
 
-const today = new Date(`${new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10)}T00:00:00Z`);
+// Keep fixture and production queries on the same business day even if the
+// machine crosses midnight after this module loads. UTC is still in last year.
+test.beforeEach(t => t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-31T17:00:00Z') }));
+const today = new Date('2027-01-01T00:00:00Z');
 const later = new Date(today.getTime() + 3 * 86400_000);
 const row = (id, branchId, ownerId, appointmentDate, status) => ({ id, branchId, ownerId, petId: `pet-${ownerId}`, appointmentDate, status });
 const appointments = [

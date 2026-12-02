@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { vietnamDateOffsets } from './test-dates.mjs';
 import {topologyQueues,waitForQueueIdle} from './test-project.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -315,7 +316,7 @@ test('AQ-05 real password change through the API revokes the previous session; a
 });
 test('AQ-10 hotel stays: API 409 plus a database exclusion constraint for writers that bypass the service', async () => {
   const stayPet = await core.pet.create({ data: { ownerId: owner, name: 'AQ-10 stay pet', species: 'dog', allergies: [] } });
-  const day = n => new Date(Date.now() + 7 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+  const day = vietnamDateOffsets();
   const body = (from, to) => ({ petId: stayPet.id, checkIn: day(from), checkOut: day(to), roomType: 'standard', services: [] });
   requireStatus(await request('/api/hotel-bookings', { method: 'POST', key: randomUUID(), body: body(10, 13) }), 201);
   requireStatus(await request('/api/hotel-bookings', { method: 'POST', key: randomUUID(), body: body(12, 14) }), 409);
@@ -329,7 +330,7 @@ test('AQ-10 hotel stays: API 409 plus a database exclusion constraint for writer
 });
 test('AQ-10 capacity: the database refuses the booking beyond rooms per type and night, under concurrency too', async () => {
   // Far-future vip nights, unique per run, so earlier runs never share them.
-  const base = 3650 + Math.floor(Math.random() * 3000), day = n => new Date(Date.now() + 7 * 3600000 + (base + n) * 86400000).toISOString().slice(0, 10);
+  const base = 3650 + Math.floor(Math.random() * 3000), at = vietnamDateOffsets(), day = n => at(base + n);
   const pets = await Promise.all([1, 2, 3, 4, 5, 6].map(i => core.pet.create({ data: { ownerId: owner, name: 'AQ-10 capacity pet ' + i, species: 'cat', allergies: [] } })));
   const body = (p, from, to) => ({ petId: p.id, checkIn: day(from), checkOut: day(to), roomType: 'vip', services: [] });
   const nights = async () => Object.fromEntries((await core.hotelRoomNight.findMany({ where: { roomType: 'vip', night: { gte: new Date(day(0)), lt: new Date(day(5)) } }, orderBy: { night: 'asc' } })).map(n => [n.night.toISOString().slice(0, 10), n.booked]));
