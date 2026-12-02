@@ -33,6 +33,13 @@
 | `npm run phase2:test:clinic` | 0 | **22** | 0 | 0 |
 | `npm run phase2:test:billing` | 0 | **12** | 0 | 0 |
 
+### Đối chiếu bốn checkbox trong Issue #2
+
+1. [x] Clinic proof đạt: 22/22 PASS, 0 SKIP.
+2. [x] Billing proof đạt: 12/12 PASS, 0 SKIP.
+3. [x] Bằng chứng slot không trùng và các race `prepare`/`undo`, `commit`/`abort` giữ tối đa một invoice/reservation được bao phủ trong các proof Clinic/Billing ở trên.
+4. [x] Không phát hiện lỗi tái hiện được trong `services/clinic`; lỗi RabbitMQ được ghi nhận là quyền trên volume test, không phải lỗi Clinic. Điều kiện mở PR/regression test không áp dụng.
+
 Các bằng chứng chính trong suite:
 
 - Clinic: slot khám/Spa duy nhất qua nhiều replica; kiểm tra capacity đồng thời, hủy và reschedule.
