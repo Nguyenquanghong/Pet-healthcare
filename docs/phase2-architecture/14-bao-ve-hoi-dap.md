@@ -10,7 +10,7 @@ Nguồn: [data ownership](04-data-ownership.md), [ADR-P14 — giữ service spli
 
 ## 2. Core làm ingress và Clinic lại hỏi Core: đây có phải distributed monolith?
 
-Có sự phụ thuộc đồng bộ đáng kể: đường web đi `Nginx → Core proxy → clinic-gateway → Clinic`, rồi Clinic cần Core để kiểm quyền hiện hành/directory. Core lỗi có thể khiến thao tác Clinic trả 503 dù DB Clinic còn khỏe. Vì vậy không thể trình bày đây là các service hoàn toàn tự trị về availability. Tuy nhiên ranh giới DB, transaction và worker là thật; gọi “distributed monolith” chỉ ra coupling cần giảm, không thay thế việc phân tích từng đường gọi và từng vùng lỗi.
+Có sự phụ thuộc đồng bộ đáng kể: đường web trên VM đi `Nginx → Core proxy → clinic-gateway → Clinic`, rồi Clinic cần Core để kiểm quyền hiện hành/directory. Core lỗi có thể khiến thao tác Clinic trả 503 dù DB Clinic còn khỏe. Vì vậy không thể trình bày đây là các service hoàn toàn tự trị về availability. Tuy nhiên ranh giới DB, transaction và worker là thật; gọi “distributed monolith” chỉ ra coupling cần giảm, không thay thế việc phân tích từng đường gọi và từng vùng lỗi.
 
 Nguồn: [runtime flows](05-runtime-flows.md), [ADR-P15 — chu trình gọi đồng bộ](../../phase2-plan/architecture-work/adr-p15-sync-call-cycles.md), [đánh đổi hiện hành](12-patterns-and-tradeoffs.md).
 
