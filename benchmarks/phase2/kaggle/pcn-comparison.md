@@ -5,11 +5,7 @@ CPU / Internet On và Run All. Không cần Docker, Dataset, sửa cấu hình h
 repo trước. Sau setup có khoảng 31 phút tải; ZIP hiện ở cell cuối và Output.
 
 Notebook clone application tại commit
-`58811549225692ec7e765031151ca5f47aed4b56`, cùng mốc bộ kết quả Deep đã gửi ngày
-14/10. Helper benchmark mới được nhúng trực tiếp dưới dạng source trong notebook,
-kiểm SHA256 rồi ghi vào bản clone `/tmp` sau build. `environment.json` phân biệt
-hash source gốc, commit ứng dụng và overlay. Các sửa booking/Admin chưa commit
-ở local không thuộc ứng dụng được đo này. Không tự commit/push.
+`58811549225692ec7e765031151ca5f47aed4b56` để tái hiện một snapshot cố định. Helper benchmark được nhúng dưới dạng source trong notebook, kiểm SHA256 rồi ghi vào bản clone /tmp sau build. environment.json phân biệt hash source gốc, commit ứng dụng và overlay. Đây không phải phép đo tự động của checkout/nhánh hiện tại; đổi source phải có provenance và kết quả riêng.
 
 ## Cái gì giống pha 1
 
@@ -73,10 +69,3 @@ node --test --test-isolation=none benchmarks/phase2/kaggle/pcn_dataset.test.mjs
 HTTP integration test cần `locust==2.44.4`, `psutil==7.0.0` trong môi trường
 Python thử riêng. Test tự ghi SKIP nếu thiếu Locust; không tính SKIP là đã chạy.
 Notebook generator đóng gói helper hiện tại; sau sửa helper cần tái tạo notebook.
-
-Đã chạy ngày 14/10/2026: **22/22 Python pha 2 (không skip)**, **10/10 PCN
-legacy**, **2/2 Node fixture**, syntax Node và compile mọi cell đạt. HTTP test
-chạy Locust thật trên server loopback giả lập với success và toàn 429, xác minh
-raw/summary đếm khớp và không xuất token. Đây không phải benchmark application.
-Docker daemon local không chạy; chưa chạy native stack 100 owner hoặc 30 phút
-trên Kaggle. Bước tiếp theo: Run All notebook mới và đọc ZIP trước so pha 1.

@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { MapPin, Plus } from "lucide-react";
 import { apiClient } from "../../services/apiClient";
-import { useApiQuery } from "../../services/useApiQuery";
-import { QueryStatus } from "../../components/ui/QueryStatus";
+import type { BranchListQuery } from "../../services/useBranches";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { MAIN_BRANCH_ID, type Branch, type BranchInput, type BranchPatch } from "../../types/branch";
+import { StaffBranchPanel } from "./StaffBranchPanel";
 
 type Draft = { id: string; code: string; name: string; address: string; phone: string; openingHours: string };
 const emptyDraft: Draft = { id: "", code: "", name: "", address: "", phone: "", openingHours: "" };
@@ -31,8 +31,8 @@ function DraftFields({ draft, onChange, creating }: { draft: Draft; onChange: (d
 
 // Multi-branch: admins (branch.manage) list every branch, inactive ones included,
 // create one, edit its details and open or close it. The main branch stays open.
-export function BranchManagementPanel() {
-  const query = useApiQuery<{ items: Branch[] }>("/branches?includeInactive=true");
+// The page owns the query (includeInactive) and reports its load errors in the branch info panel.
+export function BranchManagementPanel({ query }: { query: BranchListQuery }) {
   const branches = query.data?.items ?? [];
   const [creating, setCreating] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
@@ -70,7 +70,6 @@ export function BranchManagementPanel() {
         </div>
         {!creating && <Button icon={<Plus size={16} />} disabled={busy} onClick={() => { setCreating(emptyDraft); setEditing(null); setError(""); }}>Thêm chi nhánh</Button>}
       </div>
-      <QueryStatus label="danh sách chi nhánh" query={query} />
       {error && <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>}
       {notice && <p className="mb-3 text-sm text-emerald-700">{notice}</p>}
       {creating && (
@@ -111,6 +110,7 @@ export function BranchManagementPanel() {
           </li>
         ))}
       </ul>
+      <StaffBranchPanel branches={branches} />
     </section>
   );
 }

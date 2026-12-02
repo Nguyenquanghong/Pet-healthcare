@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '../../generated/client/index.js';
-import { parseEnvelope, type NotificationPayload, type Envelope } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, parseEnvelope, type NotificationPayload, type Envelope } from '@nipopeto/contracts';
 import { currentRequestId } from '@nipopeto/runtime';
 
 // P2 proof adapter; future Clinic domains pass the same transaction used for
@@ -9,6 +9,8 @@ export async function writeNotification(
   tx: Pick<Prisma.TransactionClient, 'outboxEvent'>,
   payload: Omit<NotificationPayload, 'notificationId'>,
 ) {
+  // M2.3: the branch rides along only when it is not main, so main traffic keeps its bytes.
+  const { branchId, ...rest } = payload;
   const id = randomUUID(),
     notificationId = randomUUID(),
     occurredAt = new Date().toISOString();
@@ -23,10 +25,11 @@ export async function writeNotification(
     occurredAt,
     correlationId: currentRequestId() ?? id,
     payload: {
-      ...payload,
+      ...rest,
       notificationId,
       createdAt: payload.createdAt ?? occurredAt,
       sentAt: payload.sentAt ?? occurredAt,
+      ...(branchId && branchId !== DEFAULT_BRANCH_ID ? { branchId } : {}),
     },
   };
   parseEnvelope(JSON.stringify(event));

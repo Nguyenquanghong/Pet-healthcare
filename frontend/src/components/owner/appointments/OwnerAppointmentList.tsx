@@ -242,7 +242,7 @@ export function OwnerAppointmentList({ mode = "medical", selectedDate, onClearDa
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <Input type="date" label="Ngày mới" value={rescheduleDate} onChange={(event) => setRescheduleDate(event.target.value)} />
-                <SlotPicker label="Giờ mới" type={rescheduleItem.type} date={rescheduleDate} value={rescheduleTime} onChange={setRescheduleTime} />
+                <SlotPicker label="Giờ mới" type={rescheduleItem.type} date={rescheduleDate} value={rescheduleTime} onChange={setRescheduleTime} branchId={rescheduleItem.branchId} />
               </div>
 
               <Textarea

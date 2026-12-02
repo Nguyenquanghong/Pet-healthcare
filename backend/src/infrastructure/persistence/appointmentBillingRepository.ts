@@ -10,9 +10,8 @@ import { writeNotification } from './notificationOutbox.js';
 
 export class PrismaBillingOperationStore implements BillingOperationStore {
   constructor(private readonly db: PrismaClient) {}
-  async actorRole(id: string) {
-    const current = await this.db.user.findUnique({ where: { id }, select: { role: true } });
-    return current ? current.role : null;
+  currentActor(id: string) {
+    return this.db.user.findUnique({ where: { id }, select: { role: true, branchIds: true } });
   }
   insertAndRead(row: BillingOperationRow) {
     return this.db.$transaction(async tx => {

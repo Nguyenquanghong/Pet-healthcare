@@ -25,8 +25,9 @@ export function SlotPicker({ id, label, type, date, value, onChange, doctorId, b
   }, [key, type, date, doctorId, branchId]);
   const current = loaded?.key === key ? loaded : null;
   const slots = current?.availability?.slots;
-  // A time the policy does not offer (for example after switching service) is cleared.
-  useEffect(() => { if (slots && value && !slots.some(slot => slot.time === value)) onChange(""); }, [slots, value, onChange]);
+  // A time the policy does not offer, or that is full, past or doctor-busy now (for example after switching service
+  // or branch: every branch shares one time grid but not its free places), is cleared instead of failing on submit.
+  useEffect(() => { if (slots && value && !slots.some(slot => slot.time === value && slot.available)) onChange(""); }, [slots, value, onChange]);
   const placeholder = !key ? "Chọn ngày trước" : !current ? "Đang tải giờ trống..." : current.error ? "Không tải được giờ trống" : "Chọn giờ";
   const options = [{ value: "", label: placeholder }, ...(slots ?? []).map(slot => ({
     value: slot.time, disabled: !slot.available,

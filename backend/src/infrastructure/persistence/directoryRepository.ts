@@ -42,7 +42,7 @@ export class PrismaDirectoryReader implements DirectoryReader {
     const queries: Record<string, Prisma.PrismaPromise<unknown>> = {
       sender: this.db.user.findUnique({
         where: { id: actorId },
-        select: { id: true, role: true, fullName: true, passwordChangedAt: true },
+        select: { id: true, role: true, fullName: true, passwordChangedAt: true, branchIds: true },
       }),
       ...(petIds.length ? { pets: this.db.pet.findMany({ where: { id: { in: petIds } } }) } : {}),
       // A named doctor comes back with the name Clinic signs medical records with.

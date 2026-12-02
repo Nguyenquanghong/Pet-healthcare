@@ -34,6 +34,7 @@ export class NotificationInbox {
           relatedAppointmentId: p.relatedAppointmentId,
           relatedBookingId: p.relatedBookingId,
           sentByStaffId: p.sentByStaffId,
+          branchId: p.branchId ?? null,
           createdAt: new Date(p.createdAt ?? event.occurredAt),
           sentAt: new Date(p.sentAt ?? event.occurredAt),
         },

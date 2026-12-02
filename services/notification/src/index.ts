@@ -3,16 +3,20 @@ import { PrismaClient } from './generated/client/index.js';
 import { actorVerifier, credential, installShutdown, prismaClient } from '@nipopeto/runtime';
 import { CoreSendAuthorization } from './coreAuthorization.js';
 import { notificationRuntime } from './runtime.js';
+import { branchScopeVerifier } from './branchScope.js';
 const db = prismaClient(PrismaClient);
 try {
   await db.$connect();
-  const verify = process.env.JWT_PUBLIC_KEY
-    ? actorVerifier({
+  const jwtConfig = process.env.JWT_PUBLIC_KEY
+    ? {
         publicKey: process.env.JWT_PUBLIC_KEY,
         issuer: process.env.JWT_ISSUER ?? '',
         audience: process.env.JWT_AUDIENCE ?? '',
-      })
+      }
     : undefined;
+  const verify = jwtConfig ? actorVerifier(jwtConfig) : undefined;
+  // NOTIF-BRANCH-SCOPE (review 02/12): verifies Core's proof of a staff member's branches (branchScope.ts).
+  const branchScope = jwtConfig ? branchScopeVerifier(jwtConfig) : undefined;
   const strict = process.env.PHASE2_RUNTIME_REQUIRED === '1';
   if (strict && (!verify || !process.env.JWT_KEY_ID || process.env.JWT_PRIVATE_KEY || process.env.JWT_SECRET))
     throw new Error('VERIFIER_ONLY_CONFIGURATION_REQUIRED');
@@ -24,7 +28,7 @@ try {
     ? new CoreSendAuthorization(process.env.CORE_SERVICE_URL, token!)
     : undefined;
   const runtime = verify ? notificationRuntime(db, verify) : undefined;
-  const app = createApp(db, verify, authorization, runtime);
+  const app = createApp(db, verify, authorization, runtime, branchScope);
   await runtime?.start();
   const server = app.listen(Number(process.env.PORT || 5102), process.env.HOST || '127.0.0.1', () =>
     process.stdout.write(JSON.stringify({ service: 'notification', status: 'api-ready' }) + '\n'),

@@ -166,6 +166,11 @@
                 "minLength": 1,
                 "maxLength": 200
               },
+              "branchId": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]{2,40}$",
+                "description": "M2.3: optional branch of the event; absent = main or chain-wide (pre-M2.3 producers never send it)."
+              },
               "createdAt": {
                 "type": "string",
                 "format": "date-time"

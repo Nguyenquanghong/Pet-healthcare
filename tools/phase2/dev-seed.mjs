@@ -48,6 +48,8 @@ export const MAIN_BRANCH = 'main';
 export const SECOND_BRANCH = { id: 'cn2', code: 'CN2', name: 'Nippon Pet Care — Chi nhánh 2', address: '25 Nguyễn Văn Linh, Phường Tân Phong, Quận 7, TP. Hồ Chí Minh', phone: '0281234599', openingHours: '08:00 - 20:00' };
 export const SECOND_BRANCH_ROOMS = { standard: 10, deluxe: 5, vip: 2 };
 // day: offset from today in Vietnam. steps run in order; see runAppointment for what each one does.
+// Today's appointments are booked by the desk (admin): an owner cannot book a slot that has already started (CL-02),
+// and the seed may run after 08:00.
 // Exam slots are every 30 minutes from 08:00, Spa starts at 09:00, 10:30, 13:30, 15:00 and 16:30, two places each.
 const APPOINTMENTS = [
   { key: 'mochi-checkup', pet: 'mochi', type: 'general_checkup', service: 'Khám tổng quát', day: 3, time: '09:00', ownerNote: 'Bé ăn ít vài hôm nay.', steps: [] },
@@ -174,7 +176,7 @@ async function seed(db, marker, apiUrl) {
   const staffNote = 'Dữ liệu mẫu dev-seed';
   async function runAppointment(spec) {
     let ref = await step(`appt:${spec.key}:create`, async () => {
-      const body = must(await api('POST', '/appointments', { token: ownerOf(spec.pet).token, key: `appt:${spec.key}`, body: { petId: pets[spec.pet].id, type: spec.type, serviceName: spec.service, date: dayOffset(spec.day), time: spec.time, ...(spec.ownerNote ? { ownerNote: spec.ownerNote } : {}) } }), 'appointment ' + spec.key).appointment;
+      const body = must(await api('POST', '/appointments', { token: spec.day === 0 ? admin : ownerOf(spec.pet).token, key: `appt:${spec.key}`, body: { petId: pets[spec.pet].id, type: spec.type, serviceName: spec.service, date: dayOffset(spec.day), time: spec.time, ...(spec.ownerNote ? { ownerNote: spec.ownerNote } : {}) } }), 'appointment ' + spec.key).appointment;
       return { id: body.id, rev: body.statusRevision };
     });
     for (const name of spec.steps) {

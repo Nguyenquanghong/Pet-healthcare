@@ -1,6 +1,6 @@
-# Rà soát và kiểm thử tải pha 2
+# Công cụ kiểm tải và tái hiện benchmark
 
-**Chấm hiệu quả CQRS Q6:** dùng [cqrs_evaluate.py](kaggle/cqrs_evaluate.py) với ZIP kết quả và source bundle tương ứng. Tình huống, lệnh chạy và số liệu v9 (q6-effectiveness-20261020, ghi chú nội bộ, không có trong repo) phân biệt primary list, tìm kiếm/lọc, calendar, owner và overhead ghi. Bộ chấm không dùng smoke thay full hoặc đổi endpoint chính để đạt mục tiêu. ZIP v9 hiện tại chỉ smoke: **chưa chứng minh cải thiện đáng kể**. Full dùng [notebook v9](cqrs-q6-oab-v9.ipynb), `RUN_FULL=True`; evaluator không yêu cầu tạo notebook mới.
+Bộ chấm [cqrs_evaluate.py](kaggle/cqrs_evaluate.py) nhận ZIP kết quả và source bundle khớp nhau. [Notebook CQRS v9](cqrs-q6-oab-v9.ipynb), RUN_FULL=True là công cụ tái hiện snapshot; projection đã gỡ khỏi runtime hiện tại. Giữ phân biệt primary list, tìm kiếm/lọc, calendar, owner và chi phí ghi; không dùng smoke thay full hoặc đổi endpoint chính sau khi biết kết quả. Kết luận kiến trúc hiện tại nằm ở [ADR-CQRS-06](../../phase2-plan/cqrs/evidence/adr-cqrs-06.md).
 
 **Chạy toàn bộ stack trên Kaggle:** dùng [phase2-kaggle.ipynb](phase2-kaggle.ipynb)
 và [hướng dẫn input/Smoke/Deep](kaggle/README.md). Notebook này dựng native
@@ -11,9 +11,7 @@ Mở [phase2-load.ipynb](phase2-load.ipynb) bằng Jupyter hoặc VS Code Notebo
 
 Tại root repo, khởi động Docker Desktop rồi chuẩn bị:
 
-Windows Node 24.15.0 đã tái hiện native crash trong lượt 8 VU. Node upstream xác nhận
-[lỗi TCP đã được sửa trong 24.16.0](https://github.com/nodejs/node/issues/63620).
-Để kiểm bằng runtime portable đã pin (không thay bản cài hệ thống):
+Để dùng runtime portable Node đã pin/hash trên Windows, không thay bản cài hệ thống:
 
 ```powershell
 powershell -NoProfile -File tools/phase2/prepare-node-windows.ps1
@@ -22,7 +20,7 @@ node --version
 ```
 
 PATH trên chỉ có hiệu lực trong terminal này; mở notebook/kernel từ terminal đó.
-Giữ log của lượt lỗi, không bật restart/retry tự động để che mất native crash.
+Giữ log/exit của lượt lỗi; không dùng restart/retry tự động để che process loss.
 
 ```powershell
 npm run phase2:up
@@ -58,7 +56,7 @@ Lệnh `load_runner.py` chạy smoke đọc; `run_notebook_smoke.py` thực thi 
 
 Runner tôn trọng Retry-After cho 429/503 (cả số giây và HTTP-date); header lỗi dùng chờ 1 giây, luôn giới hạn theo thời gian còn lại. Đối soát ghi đánh REVIEW_REQUIRED nếu ID phản hồi trùng hoặc số hàng khác số response tạo thành công; ID trong response lỗi không được tính là thành công.
 
-Để tái hiện **cấu hình trước bản sửa A01** trên DB thử riêng (không đại diện Compose hiện tại):
+Công cụ chẩn đoán cấu hình local tương thích trên DB thử riêng (không đại diện deployment ba service):
 
 ```powershell
 node --import tsx benchmarks/phase2/audit_local_mode.mjs

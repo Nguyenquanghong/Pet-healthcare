@@ -1,22 +1,49 @@
-import { Car } from "lucide-react";
+import { Clock, MapPin } from "lucide-react";
+import { QueryStatus } from "../../ui/QueryStatus";
+import { useBranchList } from "../../../services/useBranches";
+import { openingStatus } from "../../../utils/openingHours";
 
+// Longest list shown on the dashboard; the rest is summarised.
+const MAX_BRANCHES = 3;
+
+// Real branch data (name, address, opening hours) from GET /branches. There is no device location, so no distance
+// is claimed; "open now" is shown only when the branch's hours are in the daily "HH:MM - HH:MM" form.
 export function ClinicMapCard() {
+  const query = useBranchList();
+  const branches = query.data?.items ?? [];
+  const shown = branches.slice(0, MAX_BRANCHES);
+  const hidden = branches.length - shown.length;
+  const now = Date.now();
+
   return (
-    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div className="relative h-36 bg-slate-200">
-        <img 
-          src="https://media.wired.com/photos/59269cd37034dc5f91bec0f1/master/pass/GoogleMapTA.jpg" 
-          alt="Bản đồ" 
-          className="h-full w-full object-cover"
-        />
+    <section className="overflow-hidden rounded-lg border border-slate-200 bg-white" aria-label="Thông tin cơ sở">
+      <div className="border-b border-slate-100 px-5 py-4">
+        <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900"><MapPin size={18} className="text-primary" /> Địa điểm và giờ làm việc</h3>
       </div>
-      <div className="border-t border-slate-200 p-4">
-        <h4 className="text-sm font-semibold text-slate-900">Bệnh viện Thú y Mỹ Đình</h4>
-        <div className="mt-2 flex items-center gap-2 text-sm text-slate-600">
-          <Car size={16} />
-          <span>Cách bạn 2.4 km &bull; Đang mở cửa</span>
-        </div>
+      <div className="p-5">
+        <QueryStatus label="thông tin cơ sở" query={query} />
+        {query.data && branches.length === 0 && <p className="text-sm text-slate-500">Chưa có thông tin cơ sở.</p>}
+        <ul className="divide-y divide-slate-100">
+          {shown.map(branch => {
+            const status = openingStatus(branch.openingHours, now);
+            return (
+              <li key={branch.id} className="space-y-1.5 py-3 text-sm first:pt-0 last:pb-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-semibold text-slate-900">{branch.name}</h4>
+                  {status && (
+                    <span className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${status === "open" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
+                      {status === "open" ? "Đang mở cửa" : "Ngoài giờ làm việc"}
+                    </span>
+                  )}
+                </div>
+                {branch.address && <p className="flex items-start gap-1.5 text-slate-600"><MapPin size={14} className="mt-0.5 shrink-0" /> {branch.address}</p>}
+                {branch.openingHours && <p className="flex items-start gap-1.5 text-slate-600"><Clock size={14} className="mt-0.5 shrink-0" /> {branch.openingHours}</p>}
+              </li>
+            );
+          })}
+        </ul>
+        {hidden > 0 && <p className="mt-3 text-xs text-slate-500">và {hidden} chi nhánh khác</p>}
       </div>
-    </div>
+    </section>
   );
 }

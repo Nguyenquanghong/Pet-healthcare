@@ -1,29 +1,21 @@
-# P1 isolated proof stack
+# Chạy và kiểm thử ba service trên hạ tầng thử riêng
 
-P7 đã có rehearsal migration/backup restore/ownership/gateway/rollback trên DB
-tổng hợp riêng. Xem [runbook P7](migration-runtime.md) và chạy
-`npm run phase2:test:migration`; gói install/test lại cùng máy dùng
-`npm run phase2:verify:clean-local`. Kết quả chốt ở
-[STATUS](../../phase2-plan/STATUS.md), không phải live cutover.
+Các runbook trong thư mục này hướng dẫn kiểm Core, Clinic & Scheduling và Notification bằng source hiện tại. Cách chạy ứng dụng bằng Compose nằm ở [HUONG_DAN_CHAY](../../HUONG_DAN_CHAY.md); triển khai Linux nằm ở [VM runbook](../vm/README.md). Hạ tầng dưới đây là project thử riêng, không phải cấu hình đưa traffic hoặc dữ liệu đang dùng sang deployment mới.
 
-Triển khai migration A (gỡ móc CQRS khỏi Clinic, dọn queue `clinic-read-v1`) trên stack
-Compose: [runbook migration A](migration-a-runbook.md). Ngưỡng cảnh báo vận hành:
-[`alerts.json`](alerts.json), giải thích ở
-[10-observability](../../docs/phase2-architecture/10-observability.md).
+## Chuẩn bị
 
-Gói H có source manifest/receipt và hướng dẫn chạy không .git ở
-[handoff runbook](handoff-runtime.md) / [receiver start](../../phase2-plan/RECEIVER-START.md).
-Gói đã review và phạm vi kết quả nằm ở
-[package evidence](../../phase2-plan/evidence/h-source-package.json); không coi HEAD
-gốc hoặc dirty workspace mới thay đổi tự động cùng hash gói đã kiểm.
+Cần Node 24/npm 11, Docker/Compose với Linux containers. Suite browser cần Chromium Playwright; suite resilience/migration cần nginx. Windows dùng `npm run phase2:prepare:nginx` để lấy executable pin/hash vào test-results; Linux dùng nginx đã cài và có thể đặt P6_NGINX_BINARY.
 
-P2 continuation: Notification public API/manual send, Core RSA/gateway/runtime
-outbox and guarded legacy fixture import are implemented and tested. See the
-[P2 runbook](notification-runtime.md). The sections below describe the P1 proof
-schema/worker; do not run the Core proof worker on the full runtime schema.
+[compose.test.yml](compose.test.yml) tạo project **pet-phase2-p1-test** gồm bốn container:
 
-This project is a synthetic P1 environment, not the traffic/data cutover. Legacy
-Compose and `.env` remain unchanged. Fixture credentials are for localhost tests only.
+| Hạ tầng | Endpoint trên host |
+| --- | --- |
+| PostgreSQL 16 | 127.0.0.1:55432 |
+| RabbitMQ | 127.0.0.1:5679 |
+| Redis | 127.0.0.1:6389 |
+| Bucket ảnh S3-compatible | 127.0.0.1:55333 |
+
+Các cổng này phải trống. [test-project.mjs](../../tools/phase2/test-project.mjs) kiểm đủ bốn container, label project và endpoint DB trước khi suite mở client/ghi dữ liệu. Suite tiếp tục kiểm database, role và marker; không nạp connection string của DB ứng dụng đang dùng.
 
 ```powershell
 npm ci
@@ -34,84 +26,44 @@ npm run phase2:test:architecture
 npm run phase2:test:integration
 ```
 
-The integration runner checks Docker project labels, then database/user identity and
-the bootstrap marker in every DB **before** migrations or test writes. It never
-loads the legacy connection string. Each test uses fresh synthetic IDs. It retains
-rows and volumes; no reset, truncate, seed or `down -v`. Only its unique test queue
-is deleted after delivery checks. PostgreSQL at localhost:55432, RabbitMQ at 5679,
-Redis at 6389. The three databases have separate non-superuser credentials and
-PUBLIC CONNECT revoked. One PostgreSQL instance still shares CPU/IO.
+Sau khi chuẩn bị Chromium/nginx, `npm run phase2:verify` chạy bộ build/contracts/boundaries và các suite integration, Notification, Clinic, Billing, runtime, resilience, migration, E2E. Chạy các suite/build tuần tự trên Windows để tránh Prisma DLL đang được process khác dùng.
 
-Clinic and Notification are independently runnable after migrations from the proof
-test. Set `DATABASE_URL` explicitly to their fixture DB and `PORT` to an unused port,
-then `npm run start:built -w @nipopeto/clinic` or `@nipopeto/notification`.
-Liveness is `/health/live`, readiness `/health/ready`. Clinic still provides its
-P1 health runtime; Notification now has six P2 paths and requires public-key auth.
-Clinic public use cases move in P3, billing HTTP authorization/reconciler in P4.
+## Chọn runbook và suite
 
-Built workers run with explicitly assigned `DATABASE_URL` **including
-`?schema=p1_proof`** and `BROKER_URL`; they do not load legacy `.env`:
+| Mục đích | Hướng dẫn | Lệnh tại root |
+| --- | --- | --- |
+| Cấu hình JWT, credential, limiter, health, pool và metrics | [Runtime/resilience](resilience-runtime.md) | `npm run phase2:test:resilience` |
+| Directory, appointment, medical record và transaction Clinic | [Clinic](clinic-runtime.md) | `npm run phase2:test:clinic` |
+| Inbox, manual send, retry/replay và legacy import fixture | [Notification](notification-runtime.md) | `npm run phase2:test:notification-runtime` |
+| Reservation, operation, reconciler và 202 pending | [Billing](billing-runtime.md) | `npm run phase2:test:billing` |
+| UI theo màn hình và kiểm với API thật | [Frontend](frontend-runtime.md) | `npm run phase2:test:e2e` |
+| Migration, đối soát, backup/restore và rollback rehearsal | [Migration](migration-runtime.md) | `npm run phase2:test:migration` |
+| Gỡ trigger/queue của projection đã ngừng dùng | [Migration A](migration-a-runbook.md) | Theo runbook trên đúng stack đích |
+| Gói source có hash và kiểm bản giải nén | [Source package](handoff-runtime.md) | `npm run phase2:handoff:package` |
+| Build image trên máy phát triển | [Docker build](docker-local-build.md) | Chọn Compose theo hướng dẫn chạy |
 
-```powershell
-npm run worker:built -w backend
-npm run worker:built -w @nipopeto/clinic
-npm run worker:built -w @nipopeto/notification
-```
+Các schema/client trong backend/prisma/phase2 là proof fixture riêng. `npm run worker:built -w backend` chạy proof relay; Core runtime dùng `worker:notifications` và `worker:billing`. Không trộn proof schema/client với runtime app. Cấu hình từng process và lệnh worker nằm trong runbook tương ứng.
 
-`BROKER_PREFIX` defaults to `nipopeto.v1`; tests use unique prefixes. The durable
-topic exchange `<prefix>.events` binds `notification.requested.v1` to Notification
-and `directory.#`/`billing.#` to Clinic, with separate durable queues and DLQs.
-Core/Clinic own their outbox adapters and clients; `packages/messaging` contains
-transport helpers only. Lease claims use unique tokens; failed confirms retain
-pending rows with bounded backoff and a safe error code. Workers reconnect after
-broker loss. Optional `OUTBOX_AGGREGATE_ID` confines a proof worker to its synthetic
-fixture; omit it when processing the entire outbox.
+## Event, artifact và kết thúc
 
-Inbox/effects share a transaction; ACK follows commit. Transient failures retry
-with 1/2-second backoff then DLQ; invalid schema goes straight to DLQ. Replacement
-publication must be confirmed before original ACK. No automatic broker DLX is used.
-Fault callbacks are test-only and are not exposed by HTTP/env. Logs use fixed codes.
+Core/Clinic sở hữu outbox riêng; Notification sở hữu inbox và dữ liệu thông báo. Broker confirm khác consumer ACK: inbox/effect commit rồi mới ACK. Thang retry mặc định hiện tại là 1 giây, 5 giây, 30 giây, 2 phút, 10 phút; lỗi permanent hoặc hết thang vào DLQ. Xem [ADR-P03](../../phase2-plan/architecture-work/adr-p03-messaging-retry.md).
 
-Replay exactly one valid selected event at the DLQ head, preserving eventId:
+Replay bằng broker URL/prefix và queue được chọn rõ ràng:
 
 ```powershell
-# Set BROKER_URL explicitly for the test broker first.
 node tools/phase2/replay-event.mjs <consumer-queue> <eventId>
+# Hoặc một nhóm hữu hạn, theo thứ tự đầu DLQ:
+node tools/phase2/replay-event.mjs <consumer-queue> --all --max 100
 ```
 
-Mismatched/invalid heads stay in the DLQ. Replay confirms before ACK, is bounded to
-one event and returns an audit result without payload. Operational authorization
-is P6/P7 work; do not replay a queue wholesale.
+Script yêu cầu BROKER_URL từ environment; giữ eventId, kiểm envelope và confirm trước ACK. Đầu DLQ không hợp lệ được giữ để xử lý.
 
-Clinic's proof inbox applies directory source versions monotonically, preserving
-tombstones against stale upserts, and finalizes/releases billing reservations
-under the appointment lock. Projection does not grant user authorization. Actual
-directory endpoints, source revision producers and authentication remain P3/P4
-work; seven P1 internal paths remain reserved contracts. P2 adds Core's implemented
-private Notification send-authorization path, described in the internal OpenAPI.
+Test dùng UUID fixture/namespace, giữ dữ liệu và volume; chỉ xóa queue của run khi cả ready và unacknowledged bằng 0. Queue lỗi, DB/dump và raw log nằm trong test-results riêng của lượt chạy. Giữ log/exit code của child bất thường để điều tra; một lượt chạy lại không thay kết quả lỗi trước đó.
 
-`backend/prisma/phase2` is a **proof-only Core schema** with a separate generated
-client. The legacy Core schema stays intact for baseline compatibility. Do not
-deploy proof tables over existing production models or treat `ProofInvoice` as a
-completed invoice port. All generated clients are ignored and rebuilt locally.
-
-Stop only the test infrastructure when finished:
+Khi không còn suite dùng hạ tầng:
 
 ```powershell
 docker compose -f deploy/phase2/compose.test.yml stop
 ```
 
-Restart preserves synthetic rows/broker volumes. Rollback here means stopping the
-test project and reverting code after review; no live data migration has occurred.
-New DB migration files are additive initial migrations, not edits to old migrations.
-The integration suite temporarily stops/restarts only this project's RabbitMQ and
-verifies actual AMQP handshake readiness and volume-backed catch-up. Failed proof
-runs retain nonempty queues and synthetic DB rows; no resets are used to force PASS.
-
-## Windows: `core-api` thoát với `0xC0000409` (lỗi chập chờn của môi trường)
-
-Trên Windows, suite `phase2:test:migration` thỉnh thoảng thất bại vì `core-api` thoát với mã `0xC0000409` (3221226505, ngoại lệ fail-fast của Windows) đúng lúc process tắt. Coi đây là lỗi môi trường (Node trên Windows), không phải hành vi của ứng dụng: các lần ghi nhận đều chỉ ở Windows, log không có stack hay mã phụ, nguyên nhân gốc chưa xác định ([test-results](../../phase2-plan/evidence/test-results.md)).
-
-- **Cách xử lý:** chạy lại suite đúng một lần. PASS ở lần hai thì ghi cả hai kết quả (lần đầu FAIL do `0xC0000409`, lần hai PASS), không xóa log lần đầu. FAIL lần hai thì coi là lỗi thật và điều tra.
-- **Chuẩn kết luận:** CI Linux (GitHub Actions). Kết quả Windows chỉ là tham khảo cục bộ.
-- **Số lần gặp:** repo chưa có bộ đếm. Các lần đã ghi: Clinic worker lúc khởi động trong E2E (nhật ký kiểm thử, chạy lại 18/18); Clinic dưới tải 8 owner/8 VU trên Node 24.15.0 ([finish-20261013](../../phase2-plan/evidence/finish-20261013.md), giữ FAIL); `core-api` lúc tắt trong suite migration ngày 28/10, một lần, chạy lại PASS ([STATUS.md](../../phase2-plan/STATUS.md)). Đây là các bản ghi tìm thấy, không phải tổng số.
+Lệnh stop giữ volume/dữ liệu. Một PostgreSQL host, broker và VM chung vẫn chia sẻ tài nguyên/điểm lỗi. Kiểm đúng đắn không tự chứng nhận HA, khả năng chịu tải hoặc live cutover; dùng [ma trận kiểm chứng](../../phase2-plan/04-validation-and-cutover.md) và artifact của từng lượt để xác định phạm vi.

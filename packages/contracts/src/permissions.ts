@@ -14,6 +14,8 @@ export const permissionMatrix = {
   'hotel.capacity.manage': { roles: ['admin'], denied: 'Chỉ quản trị viên được đổi sức chứa phòng.' },
   // M1: an admin adds and changes branches; every signed-in role reads them (GET /api/branches).
   'branch.manage': { roles: ['admin'], denied: 'Chỉ quản trị viên được thêm hoặc sửa chi nhánh.' },
+  // M2.1: places per exam/Spa slot of a branch.
+  'appointment.capacity.manage': { roles: ['admin'], denied: 'Chỉ quản trị viên được đổi sức chứa khung giờ.' },
   'medical-record.write': {
     roles: ['doctor', 'admin'],
     denied: 'Chỉ bác sĩ hoặc quản trị viên được ghi bệnh án và ảnh y tế.',

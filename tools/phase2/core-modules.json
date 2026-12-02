@@ -103,6 +103,7 @@
         "domain/error",
         "domain/validation",
         "domain/authorization",
+        "domain/branchScope",
         "lib/prisma",
         "lib/version",
         "lib/shutdown",

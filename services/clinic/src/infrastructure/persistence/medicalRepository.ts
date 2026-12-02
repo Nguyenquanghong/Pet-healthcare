@@ -50,10 +50,17 @@ class Records implements MedicalRecordRepository {
   findPet(id: string) {
     return this.directory.pet(id);
   }
+  // Takes the row lock only. The billing-reservation refusal (409) is ensureAppointmentUnlocked, which the service
+  // runs after its scope and ownership checks, so an actor outside the branch never learns the billing state.
   async findAppointment(id: string) {
     await this.db.$queryRaw`SELECT id FROM appointments WHERE id=${id} FOR UPDATE`;
-    await unlocked(this.db, id);
-    return this.db.appointment.findUnique({ where: { id }, select: { id: true, petId: true, ownerId: true } });
+    return this.db.appointment.findUnique({
+      where: { id },
+      select: { id: true, petId: true, ownerId: true, branchId: true },
+    });
+  }
+  ensureAppointmentUnlocked(id: string) {
+    return unlocked(this.db, id);
   }
   async appointmentDoctor(id: string) {
     return (await this.db.appointment.findUnique({ where: { id }, select: { doctorId: true } }))?.doctorId ?? null;
@@ -63,6 +70,9 @@ class Records implements MedicalRecordRepository {
   }
   signer() {
     return this.directory.signer();
+  }
+  branchScope() {
+    return this.directory.branchScope();
   }
   find(id: string) {
     return this.db.medicalRecord.findUnique({ where: { id } });

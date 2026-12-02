@@ -9,7 +9,8 @@ const targetKinds=['core','clinic','notification'];
 // (appointment_schedule_sync). ClinicReadRevision, AppointmentReadRow and
 // AppointmentDailySummary are retired projection history: runtime keeps SELECT on
 // them and receives no write grant.
-const schedulingTables=['AppointmentResourceGroup','AppointmentTypePolicy','AppointmentSlotUsage','AppointmentPetSlot','AppointmentDoctorSlot'];
+// M2.1: AppointmentBranchCapacity likewise (written by appointment_capacity_set only).
+const schedulingTables=['AppointmentResourceGroup','AppointmentTypePolicy','AppointmentSlotUsage','AppointmentPetSlot','AppointmentDoctorSlot','AppointmentBranchCapacity'];
 function runtimeTables(kind){const names=[...targets[kind],...(kind==='clinic'?['OutboxEvent','RequestDedup','ClinicReadRevision','AppointmentReadRow','AppointmentDailySummary','ReadProjectionGeneration','ReadProjectionControl','ClinicActivityControl','ReadRebuildRun','MedicalRecordRevision','AppointmentQueryEpoch','BlobCleanup','MedicalImageDeletion',...schedulingTables]:kind==='notification'?['RequestDedup','SessionRevocation']:[])];return [...new Set(names.map(n=>catalogs[kind][n].table))];}
 // Exact runtime ACL statements. role/schema must already be quoted identifiers.
 // Exported so guarded trial harnesses test these grants, not a copied variant.

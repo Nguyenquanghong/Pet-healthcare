@@ -11,6 +11,7 @@ import { useSession } from '../../store/SessionContext';
 import {readActivityDrilldown} from '../../services/clinicActivity';
 import { useBranches } from "../../services/useBranches";
 import { BranchFilter } from "../../components/ui/BranchSelect";
+import { SlotCapacityPanel } from "./SlotCapacityPanel";
 import {
   Bell,
   CheckCircle2,
@@ -177,6 +178,7 @@ export function AdminAppointmentsPage() {
       <div className="mb-4 flex justify-end">
         <AdminCreateButton kind="appointment" onCreated={() => { setFilterStatus("all"); setServiceFilter("all"); setBranchFilter("all"); setSearchQuery(""); setDateFilter("all"); }} />
       </div>
+      <SlotCapacityPanel branches={branches} />
       {actionError && <p role="alert" className="fixed right-4 top-20 z-[100] max-w-md rounded-xl border border-rose-300 bg-white p-4 text-rose-700 shadow-lg">{actionError}</p>}
       {statusDialog && <BookingStatusDialog kind="appointment" selection={statusDialog} onClose={() => setStatusDialog(null)} onSaved={() => toast("Đã lưu thao tác và lịch sử.")} />}
       {toastMsg && (

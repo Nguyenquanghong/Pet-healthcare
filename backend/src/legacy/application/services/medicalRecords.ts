@@ -1,6 +1,8 @@
 import type { Actor } from "../../../domain/auth.js";
 import { BusinessError } from "../../../domain/error.js";
+import { DEFAULT_BRANCH_ID } from "@nipopeto/contracts";
 import { authorize } from "../../../domain/authorization.js";
+import { assertInBranchScope } from "../../../domain/branchScope.js";
 import { calendarDate, objectInput, optionalText, positiveNumber, requiredText } from "../../../domain/validation.js";
 import type { MedicalDependencies, MedicalRecordValue, MedicalUpdate, MedicalWrite } from "../../../application/ports/medicalRecords.js";
 
@@ -45,6 +47,8 @@ export class MedicalRecordsService {
       if (data.appointmentId) {
         const appointment = await records.findAppointment(data.appointmentId);
         if (!appointment) throw new BusinessError(404, "Appointment not found.");
+        // M2.2: linking completes the appointment, so one of a branch outside the actor's scope does not exist for them.
+        assertInBranchScope(actor, appointment.branchId ?? DEFAULT_BRANCH_ID, "Appointment not found.");
         if (appointment.petId !== pet.id || appointment.ownerId !== pet.ownerId) {
           throw new BusinessError(422, "Appointment does not belong to this pet and owner.");
         }

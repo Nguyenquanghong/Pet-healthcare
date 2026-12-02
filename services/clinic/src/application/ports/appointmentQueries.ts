@@ -2,7 +2,13 @@ import type { Actor } from '../../domain/auth.js';
 import type { AppointmentRecord } from './appointments.js';
 import type { DirectoryLookup, DirectorySnapshot } from './directory.js';
 
-export type AppointmentCalendarQuery = { month: unknown; category?: unknown; branchId?: unknown };
+// M2.2: branches limits a scoped staff member's or doctor's counts (null = the whole chain).
+export type AppointmentCalendarQuery = {
+  month: unknown;
+  category?: unknown;
+  branchId?: unknown;
+  branches?: string[] | null;
+};
 export type AppointmentCalendarResult = Record<string, number>;
 
 export interface AppointmentCalendarQueries {
@@ -10,7 +16,7 @@ export interface AppointmentCalendarQueries {
 }
 
 // Lists resolve pets and owners only; doctor lookup belongs to record authorship.
-export type AppointmentQueryDirectory = Pick<DirectoryLookup, 'pet' | 'lookup'>;
+export type AppointmentQueryDirectory = Pick<DirectoryLookup, 'pet' | 'lookup' | 'branchScope'>;
 export type AppointmentListItem = Omit<AppointmentRecord, 'appointmentDate' | 'appointmentTime' | 'internalNote'> & {
   date: string;
   time: string;

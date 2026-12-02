@@ -1,8 +1,10 @@
 import jwt from 'jsonwebtoken';
 import { createPrivateKey, createPublicKey } from 'node:crypto';
+import { BRANCH_SCOPE_USE } from '@nipopeto/contracts';
 import { roles, type Role } from '../domain/auth.js';
 
-export type AuthPayload = { sub: string; role: Role };
+// M2.2: branchIds never comes from the token; currentAccount adds it from the account row.
+export type AuthPayload = { sub: string; role: Role; branchIds?: string[] };
 let cached: ReturnType<typeof readAsymmetric> | undefined;
 let cachedSource: string | undefined;
 
@@ -43,10 +45,15 @@ function secret() {
   return value;
 }
 
-export function signToken(userId: string, role: Role) {
+// AUTH-RESET-LOGIN-RACE (review 02/12): a login signs the credential version it verified (`pwc`, the account's
+// passwordChangedAt in ms, 0 if never changed), read together with the hash. A login that verified the old password
+// but signs after a change carries the old version and is revoked, whatever its iat. Without `credentialChangedAt`
+// (a service token for an actor) the token has no `pwc` and the iat rule below applies.
+export function signToken(userId: string, role: Role, credentialChangedAt?: Date | null) {
   const config = asymmetricConfig();
   if (config && !config.privateKey) throw new Error('JWT_SIGNING_KEY_REQUIRED');
-  return jwt.sign({ role }, config?.privateKey ?? secret(), {
+  const claims = credentialChangedAt === undefined ? { role } : { role, pwc: credentialChangedAt?.getTime() ?? 0 };
+  return jwt.sign(claims, config?.privateKey ?? secret(), {
     algorithm: config ? 'RS256' : 'HS256',
     ...(config
       ? { issuer: config.issuer, audience: config.audience, ...(config.keyId ? { keyid: config.keyId } : {}) }
@@ -56,13 +63,31 @@ export function signToken(userId: string, role: Role) {
   });
 }
 
+// NOTIF-BRANCH-SCOPE (review 02/12): proof for Notification of the branches a staff member or doctor is limited to (null =
+// the whole chain), signed per request by the proxy from the account row Core just read. Lives 30 s and carries no `role`,
+// so neither service accepts it as a sign-in token; Notification checks the signature, `use` and that `sub` is the caller.
+export function signBranchScope(userId: string, branchIds: string[] | null) {
+  const config = asymmetricConfig();
+  if (!config?.privateKey) throw new Error('JWT_SIGNING_KEY_REQUIRED');
+  return jwt.sign({ use: BRANCH_SCOPE_USE, branchIds }, config.privateKey, {
+    algorithm: 'RS256',
+    issuer: config.issuer,
+    audience: config.audience,
+    ...(config.keyId ? { keyid: config.keyId } : {}),
+    subject: userId,
+    expiresIn: 30,
+  });
+}
+
 // AQ-05: a token issued before the account's last password change is revoked.
-// Call only after the signature was verified; iat is in seconds, so a token
-// issued in the same second as the change is still accepted.
+// Call only after the signature was verified. A token with `pwc` is revoked when the password changed after the
+// version it was signed for (ms, exact). One without (issued before 02/12, or a service token) keeps the iat rule:
+// iat is in seconds, so a token issued in the same second as the change is still accepted.
 export function issuedBeforePasswordChange(token: string, passwordChangedAt: Date | null | undefined): boolean {
   if (!passwordChangedAt) return false;
-  const iat = (jwt.decode(token) as { iat?: unknown } | null)?.iat;
-  return typeof iat !== 'number' || iat < Math.floor(passwordChangedAt.getTime() / 1000);
+  const claims = jwt.decode(token) as { iat?: unknown; pwc?: unknown } | null;
+  if (typeof claims?.pwc === 'number') return claims.pwc < passwordChangedAt.getTime();
+  return typeof claims?.iat !== 'number' || claims.iat < Math.floor(passwordChangedAt.getTime() / 1000);
 }
 
 export function verifyToken(token: string): AuthPayload {

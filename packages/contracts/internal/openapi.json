@@ -377,6 +377,15 @@
                         },
                         "fullName": {
                           "type": "string"
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "maxItems": 50,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{2,40}$"
+                          },
+                          "description": "M2.2: present only for a staff member or doctor limited to these branches; absent = the whole chain."
                         }
                       }
                     },
@@ -566,6 +575,15 @@
                         },
                         "fullName": {
                           "type": "string"
+                        },
+                        "branchIds": {
+                          "type": "array",
+                          "maxItems": 50,
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z0-9-]{2,40}$"
+                          },
+                          "description": "M2.2: present only for a staff member or doctor limited to these branches; absent = the whole chain."
                         }
                       }
                     },

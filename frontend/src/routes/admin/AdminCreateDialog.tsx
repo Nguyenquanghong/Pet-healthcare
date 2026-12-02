@@ -8,6 +8,9 @@ import { Input } from "../../components/ui/Input";
 import { Select } from "../../components/ui/Select";
 import { Textarea } from "../../components/ui/Textarea";
 import { SlotPicker } from "../../components/ui/SlotPicker";
+import { BranchSelect } from "../../components/ui/BranchSelect";
+import { scopedBranches, useBranchChoice, useBranches } from "../../services/useBranches";
+import { useSession } from "../../store/SessionContext";
 import { appointmentServiceOptions, spaServiceOptions, hotelServiceOptions } from "../../data/services";
 import { apiClient } from "../../services/apiClient";
 import { useAppStore } from "../../store/AppStoreProvider";
@@ -72,6 +75,12 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
   const [roomType, setRoomType] = useState<HotelRoomType>("standard");
   const [serviceKeys, setServiceKeys] = useState<HotelServiceKey[]>([]);
   const [ownerNote, setOwnerNote] = useState("");
+  // M2: the booking is made at one branch (default main, as the owner forms). The list is read only for a booking.
+  // Staff limited to some branches (session branchIds) are offered, and start on, only those: any other answers 404.
+  const scope = useSession().user?.branchIds;
+  const { branches: allBranches } = useBranches({ enabled: kind !== "pet" });
+  const branches = scopedBranches(allBranches, scope);
+  const { branchId, setBranchId, usable: branchUsable } = useBranchChoice(branches, scope);
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +118,7 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
       if (petDraft.weightKg && (!Number.isFinite(Number(petDraft.weightKg)) || Number(petDraft.weightKg) <= 0)) return "Cân nặng phải lớn hơn 0.";
     } else {
       if (!pet) return "Chọn thú cưng thuộc đúng chủ nuôi.";
+      if (kind !== "pet" && !branchUsable) return "Không có chi nhánh đang hoạt động nào trong phạm vi của bạn để đặt.";
       if (kind === "appointment" && (!date || date < todayVietnam() || !time)) return "Chọn ngày từ hôm nay và giờ hẹn.";
       if (kind === "hotel" && (!checkIn || !checkOut || checkIn < todayVietnam() || !Number.isFinite(nights) || nights < 1))
         return "Chọn ngày nhận từ hôm nay và ngày trả sau ngày nhận ít nhất một đêm.";
@@ -163,14 +173,14 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
         }
       } else if (kind === "appointment") {
         const payload={
-          petId: pet!.id, type, serviceName: service.label, date, time, ownerNote: ownerNote.trim(),
+          petId: pet!.id, type, serviceName: service.label, date, time, branchId, ownerNote: ownerNote.trim(),
         };
         const { appointment } = await apiClient.post<{ appointment: Appointment }>("/appointments",payload,{"Idempotency-Key":appointmentIntent.key(payload)});
         appointmentIntent.complete();
         setSaved({ id: appointment.id, message: "Đã tạo lịch ở trạng thái Chờ xác nhận. Tiếp tục xác nhận và check-in từ danh sách lịch hẹn." });
         onCreated?.();
       } else {
-        const input = { petId: pet!.id, checkIn, checkOut, roomType, serviceKeys: [...serviceKeys].sort(), ownerNote: ownerNote.trim() };
+        const input = { petId: pet!.id, checkIn, checkOut, roomType, serviceKeys: [...serviceKeys].sort(), branchId, ownerNote: ownerNote.trim() };
         const payload = JSON.stringify(input);
         // A retry after a lost response must use the same key and payload.
         if (hotelRequest.current?.payload !== payload) hotelRequest.current = { payload, key: newRequestKey() };
@@ -230,6 +240,7 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
             </> : <>
               <p className="text-base font-bold">Thú cưng: {pet?.name || "Không còn trong danh sách"} · {pet ? pet.breed || speciesLabels[pet.species] : ""}</p>
               <p className="break-all">Mã thú cưng: {petId}</p>
+              <p>Chi nhánh: {branches.find(item => item.id === branchId)?.name ?? branchId}</p>
               {kind === "appointment" ? <><p>Dịch vụ: {service.label}</p><p>Lịch hẹn: {date} · {time}</p></>
                 : <><p>{roomLabels[roomType]} · {checkIn} → {checkOut} · {nights} đêm</p>
                   <p>Dịch vụ thêm: {hotelServiceOptions.filter(item => serviceKeys.includes(item.key)).map(item => item.label).join(", ") || "Không"}</p>
@@ -279,11 +290,12 @@ function AdminCreateDialog({ kind, onClose, onCreated }: { kind: Kind; onClose: 
               <Pagination {...petPage} />
               {owner && !ownerPets.length && <p className="text-sm text-slate-600">Chủ nuôi chưa có thú cưng. Thêm thú cưng trước khi đặt dịch vụ.</p>}
               <Button type="button" variant="outline" disabled={!owner} icon={<Plus size={16} />} onClick={() => { setAddingPet(true); setError(""); }}>Thêm thú cưng cho chủ nuôi này</Button>
+              <BranchSelect id="reception-branch" branches={branches} value={branchId} onChange={setBranchId} />
               {kind === "appointment" ? <>
                 <Select id="reception-service" label="Dịch vụ" value={type} options={services.map(item => ({ value: item.type, label: item.label }))} onChange={e => setType(e.target.value as AppointmentType)} />
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Input id="reception-date" label="Ngày hẹn" type="date" min={todayVietnam()} required value={date} onChange={e => setDate(e.target.value)} />
-                  <SlotPicker id="reception-time" label="Giờ hẹn" required type={type} date={date} value={time} onChange={setTime} />
+                  <SlotPicker id="reception-time" label="Giờ hẹn" required type={type} date={date} value={time} onChange={setTime} branchId={branchId} />
                 </div>
                 <p className="text-sm text-slate-500">Giá tham khảo: {formatCurrency(service.estimatedPrice)}. Phí cuối cùng được chốt trên hóa đơn sau khi sử dụng dịch vụ.</p>
               </> : <>

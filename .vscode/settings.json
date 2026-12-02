@@ -8,5 +8,6 @@
         "**/data",
         "**/outputs"
     ],
-    "python.analysis.useDefaultExcludes": true
+    "python.analysis.useDefaultExcludes": true,
+    "python.terminal.useEnvFile": true
 }

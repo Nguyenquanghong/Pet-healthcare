@@ -3,6 +3,7 @@ import { BusinessError } from '../../domain/error.js';
 import { authorize } from '../../domain/authorization.js';
 import { calendarDate } from '../../domain/validation.js';
 import { isBranchId, notificationCategoryNames } from '@nipopeto/contracts';
+import { branchFilter, branchScope } from '../../domain/branchScope.js';
 import type { ListsRepository, ListQuery, ListResource } from '../ports/lists.js';
 
 const statuses: Partial<Record<ListResource, readonly string[]>> = {
@@ -25,7 +26,7 @@ const allowed: Record<ListResource, string[]> = {
   hotelBookings: ['ownerId', 'petId', 'status', 'roomType', 'mode', 'branchId'],
   medicalRecords: ['ownerId', 'petId'],
   medicalImages: ['petId'],
-  dailyCareNotes: ['bookingId'],
+  dailyCareNotes: ['bookingId', 'branchId'],
   notifications: ['status', 'category'],
   invoices: ['ownerId', 'petId', 'status', 'bookingId', 'branchId', 'appointmentId'],
 };
@@ -66,8 +67,14 @@ export class ListsService {
   async load(resource: ListResource, actor: Actor, raw: Record<string, unknown>) {
     if (resource === 'owners') authorize(actor, 'directory.read');
     const query = parseListQuery(resource, raw);
-    const scope =
-      actor.role === 'owner' ? { ownerId: actor.sub } : resource === 'notifications' ? { recipientRole: 'admin' } : {};
+    const scope = {
+      ...(actor.role === 'owner'
+        ? { ownerId: actor.sub }
+        : resource === 'notifications'
+          ? { recipientRole: 'admin' }
+          : {}),
+      ...(branchScope(actor) ? { branchIds: branchScope(actor)! } : {}),
+    };
     const result = await this.repository.page(resource, scope, query);
     return {
       ...result,
@@ -90,7 +97,8 @@ export class ListsService {
     if (branchId !== undefined && !isBranchId(branchId)) throw new BusinessError(422, 'Invalid branchId.');
     if (rawMonth !== undefined && (typeof rawMonth !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(rawMonth)))
       throw new BusinessError(422, 'Invalid month.');
-    return this.repository.billingFigures(rawMonth as string | undefined, branchId as string | undefined);
+    const branch = branchFilter(actor, branchId as string | undefined);
+    return this.repository.billingFigures(rawMonth as string | undefined, branch === 'none' ? { in: [] } : branch);
   }
   async calendar(actor: Actor, month: unknown, category: unknown) {
     if (typeof month !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month))

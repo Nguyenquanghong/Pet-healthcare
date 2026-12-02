@@ -1833,6 +1833,177 @@
         ],
         "description": "409 when the retention window has ended; 404 when the image is not deleted or already purged."
       }
+    },
+    "/api/appointments/capacity": {
+      "get": {
+        "tags": [
+          "Appointments"
+        ],
+        "summary": "Places per slot of a branch (staff)",
+        "operationId": "get_api_appointments_capacity",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.1: booking.manage. Each resource group with the branch's own places per slot, else the chain default. Inactive branches are listed too.",
+        "parameters": [
+          {
+            "name": "branchId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9-]{2,40}$"
+            },
+            "description": "main when absent; 404 when there is no such branch."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Capacities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branchId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SlotCapacity"
+                      }
+                    }
+                  },
+                  "required": [
+                    "branchId",
+                    "items"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
+    },
+    "/api/appointments/capacity/{resourceGroup}": {
+      "patch": {
+        "tags": [
+          "Appointments"
+        ],
+        "summary": "Change places per slot of a branch (admin)",
+        "operationId": "patch_api_appointments_capacity_resourceGroup",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "description": "M2.1: appointment.capacity.manage. Applies to today and later slots of the branch; 409 when one of them already holds more bookings.",
+        "parameters": [
+          {
+            "name": "resourceGroup",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "capacity": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  "branchId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9-]{2,40}$",
+                    "description": "main when absent."
+                  }
+                },
+                "required": [
+                  "capacity"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "branchId": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9-]{2,40}$"
+                    },
+                    "capacity": {
+                      "$ref": "#/components/schemas/SlotCapacity"
+                    }
+                  },
+                  "required": [
+                    "branchId",
+                    "capacity"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "404": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "422": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ApiError"
+          },
+          "default": {
+            "$ref": "#/components/responses/ApiError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2807,6 +2978,11 @@
           "sentByStaffId": {
             "type": "string",
             "nullable": true
+          },
+          "branchId": {
+            "type": "string",
+            "nullable": true,
+            "description": "M2.3: set only for a branch other than main; null or absent = main or chain-wide."
           },
           "createdAt": {
             "type": "string",
@@ -5490,6 +5666,34 @@
           "accountNumber",
           "accountHolder",
           "isDemo"
+        ]
+      },
+      "SlotCapacity": {
+        "type": "object",
+        "description": "M2.1: places per 30-minute slot of a resource group at a branch: its own, else the chain default.",
+        "properties": {
+          "resourceGroup": {
+            "type": "string"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "defaultCapacity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "custom": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "resourceGroup",
+          "capacity",
+          "defaultCapacity",
+          "custom"
         ]
       }
     }

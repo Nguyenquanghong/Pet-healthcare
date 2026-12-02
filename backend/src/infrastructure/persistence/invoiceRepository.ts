@@ -101,6 +101,7 @@ export class PrismaInvoiceRepository implements InvoiceRepository {
           title: 'Đã xác nhận thanh toán',
           message: `Hóa đơn ${invoice.invoiceCode} đã được xác nhận thu đủ tiền.`,
           actionUrl: '/owner/billing',
+          branchId: invoice.branchId,
         });
       }
       return invoice;
@@ -219,6 +220,7 @@ export class PrismaInvoiceRepository implements InvoiceRepository {
         title: 'Khách báo đã chuyển khoản',
         message: `Kiểm tra tiền nhận cho hóa đơn ${invoice.invoiceCode} trước khi xác nhận.`,
         actionUrl: '/admin/billing',
+        branchId: invoice.branchId,
       });
       return updated;
     });
@@ -256,6 +258,7 @@ export class PrismaInvoiceRepository implements InvoiceRepository {
         title: 'Chuyển khoản cần kiểm tra lại',
         message: `Hóa đơn ${invoice.invoiceCode}: ${reason}`,
         actionUrl: '/owner/billing',
+        branchId: invoice.branchId,
       });
       return updated;
     });

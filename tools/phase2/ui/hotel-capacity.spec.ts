@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext } from '@playwright/test';
 
 // AQ-10: the admin hotel page edits rooms per type; staff only read them, and the
 // server's 409 (below what is already booked) is shown, not swallowed.
-async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
+async function fixture(context: BrowserContext, role: 'admin' | 'staff', branchIds?: string[]) {
   const capacities = [{ roomType: 'standard', capacity: 10 }, { roomType: 'deluxe', capacity: 5 }, { roomType: 'vip', capacity: 2 }]
     .map(row => ({ ...row, updatedAt: '2026-10-23T00:00:00.000Z' }));
   const state = { reads: 0, branchReads: 0, queries: [] as string[], puts: [] as Array<{ roomType: string; capacity: number; branchId?: string }> };
@@ -14,7 +14,7 @@ async function fixture(context: BrowserContext, role: 'admin' | 'staff') {
   await context.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     const json = (body: unknown, status = 200) => route.fulfill({ status, json: body });
-    if (path === '/api/auth/me') return json({ user: { id: role + '-1', role, fullName: 'Capacity ' + role, phone: '', permissions } });
+    if (path === '/api/auth/me') return json({ user: { id: role + '-1', role, fullName: 'Capacity ' + role, phone: '', permissions, ...(branchIds ? { branchIds } : {}) } });
     if (path === '/api/notifications/unread-count') return json({ unread: 0, asOf: new Date().toISOString() });
     if (path === '/api/hotel-bookings' || path === '/api/invoices') return json(empty);
     // Guardrail 7: the page reads the branch list only once the panel opens or the branch filter is used.
@@ -88,4 +88,14 @@ test('the hotel branch filter loads the branch list on first use, not on page lo
   await expect(filter.locator('option')).toHaveText(['Tất cả chi nhánh', 'Nippon Pet Care', 'Chi nhánh 2']);
   expect(state.branchReads).toBe(1);
   expect(state.reads).toBe(0);
+});
+
+test('staff limited to branches open the room capacities on their first branch and are offered only those', async ({ context }) => {
+  const { page, state, panel } = await fixture(context, 'staff', ['cn2']);
+  await page.getByText('Sức chứa phòng theo loại (mỗi đêm)').click();
+  await expect(page.getByLabel('Sức chứa VIP')).toHaveValue('2');
+  expect(state.queries).toEqual(['?branchId=cn2']);
+  await expect.poll(() => state.branchReads).toBe(1);
+  await expect(panel.getByLabel('Chi nhánh áp dụng')).toHaveCount(0);
+  expect(state.puts).toEqual([]);
 });

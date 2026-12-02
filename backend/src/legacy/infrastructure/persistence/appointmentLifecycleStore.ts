@@ -68,6 +68,7 @@ export class PrismaAppointmentLifecycleStore implements BookingLifecycleStore {
                 : 'type' in booking && booking.type.startsWith('spa_')
                   ? '/owner/spa-booking'
                   : '/owner/appointments',
+            branchId: booking.branchId,
           });
         },
       });

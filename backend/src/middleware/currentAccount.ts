@@ -2,6 +2,7 @@ import type { RequestHandler } from 'express';
 import type { PrismaClient } from '@prisma/client';
 import { issuedBeforePasswordChange, verifyToken } from '../lib/token.js';
 import { requestActor } from '@nipopeto/runtime';
+import { branchScoped } from '../domain/branchScope.js';
 
 // Core is the account authority. Validate current existence/role on authenticated
 // API requests; a valid signature alone must not keep a deleted account active.
@@ -40,7 +41,7 @@ export function currentAccount(db: Pick<PrismaClient, 'user'>): RequestHandler {
     try {
       const account = await db.user.findUnique({
         where: { id: actor.sub },
-        select: { id: true, role: true, passwordChangedAt: true },
+        select: { id: true, role: true, passwordChangedAt: true, branchIds: true },
       });
       if (!account) {
         res.status(401).json({ error: 'Your account is no longer available. Sign in again.' });
@@ -54,7 +55,8 @@ export function currentAccount(db: Pick<PrismaClient, 'user'>): RequestHandler {
         res.status(401).json({ error: 'Your password was changed. Sign in again.' });
         return;
       }
-      req.auth = actor;
+      // M2.2: a staff member or doctor assigned to some branches is scoped to them (admins and owners never are).
+      req.auth = branchScoped(account) ? { ...actor, branchIds: account.branchIds } : actor;
       next();
     } catch {
       res.status(503).json({ error: 'Account authorization unavailable.' });

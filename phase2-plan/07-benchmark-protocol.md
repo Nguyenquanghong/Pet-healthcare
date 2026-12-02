@@ -1,8 +1,8 @@
 # 07 — NFR định lượng và phép đo Kaggle
 
-Cập nhật 14/10/2026 theo yêu cầu định lượng NFR trước khi xây notebook. Đây là
-**tiêu chí nghiệm thu đề xuất được chốt trước lượt đo**, chưa phải kết quả đạt.
-Giữ các invariant, ranh giới và gate dữ liệu ở tài liệu 01–04. Policy máy đọc:
+Đây là tiêu chí và giao thức của harness đo tải được lưu trong repo,
+không phải báo cáo kết quả hoặc chứng nhận năng lực triển khai.
+Giữ các invariant, ranh giới và gate dữ liệu ở tài liệu kiến trúc, contract và kiểm chứng. Policy máy đọc:
 [acceptance.json](../benchmarks/phase2/kaggle/acceptance.json), version
 `phase2-nfr-20261014-v1`; report ghi SHA256 policy, không thay ngưỡng trong một matrix.
 
@@ -34,8 +34,9 @@ Anchor date ghi vào manifest; các case cùng shape, không cùng UUID hay time
 Notebook hiện có read (6 operation phân đều), clinic_write, mixed (80% read,
 20% create bằng seed cố định), login_policy và hotel_background. Đây là profile
 chẩn đoán được định nghĩa rõ; **chưa** là workload hành trình 10% đăng ký→pet→khám,
-20% login→read, 70% phiên có sẵn trong tài liệu 04. Profile này còn phải bổ sung
-trước khi kết luận capacity toàn hệ thống.
+20% login→read, 70% phiên có sẵn. Đây là workload hành trình dự kiến, chưa được
+notebook hiện tại thực thi đầy đủ; không dùng các profile chẩn đoán thay cho nó
+khi kết luận capacity toàn hệ thống.
 
 Chế độ tự động chạy Smoke trước rồi 18 lượt sâu (read20/mixed30/write10RPS,
 1/2 Clinic ×3 lượt, warmup120s/steady300s), cần ít nhất2,1giờ cộng setup. Chế độ
@@ -72,7 +73,3 @@ từ nhánh/commit đã push đủ file mới; archive/receipt là tùy chọn c
 Chạy Smoke, kiểm migration/auth/worker/đối soát, rồi
 Deep theo từng batch vừa thời lượng phiên. Ghi nguồn lực thực tế; không dùng GPU
 cho phép đo HTTP/DB. Không yêu cầu thông tin đăng nhập hệ thống đang dùng.
-
-Ngày 14/10 chỉ xây notebook/công cụ và kiểm ở môi trường local được ghi trong
-STATUS; **chưa chạy trên tài khoản Kaggle**, chưa có số đo để kết luận các mục
-tiêu mới đạt. Những phép đo bổ sung ở trên là backlog công khai của P8.

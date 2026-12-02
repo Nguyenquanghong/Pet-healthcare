@@ -15,6 +15,9 @@ export const gatewayTopologies = {
   'core-ingress': { ownedRoutesVia: 'core' },
   // nginx.split example, measurement: each owned prefix goes straight to its service.
   direct: { ownedRoutesVia: 'owner' },
+  // VM load A/B only (deploy/vm/load, run.sh --route clinic-direct): Clinic's prefixes go straight to Clinic; every other
+  // /api path, Notification's included, still goes to Core, which signs the inbox branch-scope proof.
+  'clinic-direct': { ownedRoutesVia: 'owner', direct: ['clinic'] },
 } as const;
 
 export const servicePrefixes = (service: GatewayRoute['service']): readonly string[] =>

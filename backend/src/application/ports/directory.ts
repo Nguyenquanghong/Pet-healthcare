@@ -6,7 +6,14 @@ import type { PetValue } from './pets.js';
 export type DirectoryRequest = { petIds: string[]; ownerIds: string[]; doctorId?: string; branchId?: string };
 export type DirectoryBranch = { id: string; name: string; isActive: boolean };
 
-export type DirectorySender = { id: string; role: Role; fullName: string; passwordChangedAt: Date | null };
+export type DirectorySender = {
+  id: string;
+  role: Role;
+  fullName: string;
+  passwordChangedAt: Date | null;
+  // M2.2: the branches a staff member or doctor works at (empty = the whole chain).
+  branchIds?: string[];
+};
 export type DirectoryDoctor = { id: string; fullName: string };
 
 // What one request reads. The reads that name nothing come back empty, a missing sender or doctor as null.

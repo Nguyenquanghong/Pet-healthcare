@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
-import { parseEnvelope, type Envelope } from '@nipopeto/contracts';
+import { DEFAULT_BRANCH_ID, parseEnvelope, type Envelope } from '@nipopeto/contracts';
 import { BusinessError } from '../../domain/error.js';
 import { currentRequestId } from '@nipopeto/runtime';
 
@@ -15,6 +15,8 @@ interface NotificationDraft {
   relatedAppointmentId?: string | null;
   relatedBookingId?: string | null;
   sentByStaffId?: string | null;
+  // M2.3: the branch the notice is about. Sent only for a branch other than main, so main traffic keeps its bytes.
+  branchId?: string | null;
 }
 // Every domain caller passes its existing transaction. A reminder has no other
 // write and can use its single atomic outbox insert directly.
@@ -47,6 +49,7 @@ export async function writeNotification(tx: Pick<Prisma.TransactionClient, 'outb
       sentByStaffId: draft.sentByStaffId ?? null,
       createdAt: occurredAt,
       sentAt: occurredAt,
+      ...(draft.branchId && draft.branchId !== DEFAULT_BRANCH_ID ? { branchId: draft.branchId } : {}),
     },
   };
   try {

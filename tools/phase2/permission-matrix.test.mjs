@@ -37,6 +37,8 @@ const core=[ // [permission, method, path, body?]
   ['hotel.capacity.manage','PUT','/api/hotel-capacity/standard',{capacity:10}],
   ['branch.manage','POST','/api/branches',{id:'cn-probe',code:'PROBE',name:'Probe branch'}],
   ['branch.manage','PATCH','/api/branches/cn-probe',{name:'Probe branch'}],
+  ['branch.manage','GET','/api/branches/staff'],
+  ['branch.manage','PUT','/api/branches/staff/probe-user',{branchIds:[]}],
   ['billing.manage','POST','/api/invoices',{type:'appointment',relatedId:id}],
   ['billing.manage','PATCH',`/api/invoices/${id}/pay`,{paymentMethod:'cash'}],
   ['billing.manage','POST',`/api/invoices/${id}/transfer-reject`,{reason:'fixture'}],
@@ -53,6 +55,8 @@ const core=[ // [permission, method, path, body?]
   ['directory.read','GET','/api/doctors'],
 ];
 const clinic=[
+  ['appointment.capacity.manage','PATCH','/api/appointments/capacity/exam',{capacity:2}],
+  ['booking.manage','GET','/api/appointments/capacity'],
   ['booking.manage','PATCH',`/api/appointments/${id}/status`,{status:'confirmed',expectedRevision:0}],
   ['booking.manage','POST',`/api/appointments/${id}/undo-status`,{reason:'fixture',expectedRevision:0}],
   ['booking.manage','POST',`/api/appointments/${id}/reminder`],
@@ -106,10 +110,11 @@ async function call(base,role,[,method,path,body]){
 
 // The account lookup of createCoreApp answers from the id (`owner-1` is an owner); any other data access, a read of the
 // same table included, is a tripwire.
-const accountLookup=select=>select?.id===true&&select.role===true&&select.passwordChangedAt===true&&Object.keys(select).length===3;
+// M2.2: the account lookup also reads branchIds (an unscoped account: empty).
+const accountLookup=select=>select?.id===true&&select.role===true&&select.passwordChangedAt===true&&select.branchIds===true&&Object.keys(select).length===4;
 const coreDb=()=>probeAware(withFakes({user:{findUnique:async({where,select})=>{
   if(!accountLookup(select))throw new Error('permission-matrix tripwire: user.findUnique');
-  return {id:where.id,role:where.id.split('-')[0],passwordChangedAt:null};
+  return {id:where.id,role:where.id.split('-')[0],passwordChangedAt:null,branchIds:[]};
 }}}));
 
 test('Core HTTP: every role-restricted route answers by the matrix',{timeout:120000},async()=>{

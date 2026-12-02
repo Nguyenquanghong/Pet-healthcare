@@ -58,7 +58,7 @@ function fixture(input=rows){
     findUnique:async query=>{calls.push(['directoryVersion',query]);return{sourceVersion:3,deletedAt:query.where.kind_id.id==='pet-c'?new Date():null};},
   })};
   const db={appointment:tx.appointment,directoryProjection:tx.directoryProjection,$transaction:async(work,options)=>{calls.push(['transaction',options]);return Array.isArray(work)?Promise.all(work):work(tx);}};
-  const directory={lookup:async(petIds,ownerIds)=>{lookups.push({petIds,ownerIds});return{pets:pets.filter(p=>petIds.includes(p.id)),owners:[ownerA,ownerB].filter(o=>ownerIds.includes(o.id))};},pet:async id=>pets.find(p=>p.id===id)};
+  const directory={lookup:async(petIds,ownerIds)=>{lookups.push({petIds,ownerIds});return{pets:pets.filter(p=>petIds.includes(p.id)),owners:[ownerA,ownerB].filter(o=>ownerIds.includes(o.id))};},pet:async id=>pets.find(p=>p.id===id),branchScope:async()=>null};
   return{db,calls,directory,lookups};
 }
 const ids=result=>result.items.map(row=>row.id);

@@ -75,6 +75,7 @@ export class Lifecycle implements BookingLifecycleStore {
                 : booking.type.startsWith('spa_')
                   ? '/owner/spa-booking'
                   : '/owner/appointments',
+            branchId: booking.branchId,
           });
         },
       });

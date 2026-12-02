@@ -50,7 +50,7 @@ export const clinicalListSource: ClinicalListSource = {
         ...owner,
         ...identity,
         ...(query.date ? { appointmentDate: new Date(`${query.date}T00:00:00Z`) } : {}),
-        ...(query.branchId ? { branchId: query.branchId } : {}),
+        ...filters.branch,
         ...(query.category
           ? { type: query.category === 'spa' ? { in: [...spaTypes] } : { notIn: [...spaTypes] } }
           : {}),
@@ -156,35 +156,36 @@ export const clinicalListSource: ClinicalListSource = {
   },
 };
 
-// The clinical queries of PrismaBootstrapRepository's dashboard summary, moved out unchanged. Each returns the Prisma
+// The clinical queries of PrismaBootstrapRepository's dashboard summary, moved out unchanged (M2.2: the appointment
+// queries take the repository's branch filter). Each returns the Prisma
 // call without awaiting it (and none is `async`): the repository's Promise.all starts them in its own order, on its
 // transaction (`tx`).
 export const clinicalBootstrap: ClinicalBootstrapSource = {
-  appointmentCount: (tx, own) => tx.appointment.count({ where: own }),
+  appointmentCount: (tx, appt) => tx.appointment.count({ where: appt }),
   medicalCount: (tx, own) => tx.medicalRecord.count({ where: own }),
   imageCount: (tx, ownerId, own) => tx.medicalImage.count({ where: ownerId ? { pet: own } : {} }),
-  appointmentStatus: (tx, own) => {
+  appointmentStatus: (tx, appt) => {
     // A local, so groupBy infers its row type from the arguments and not from the declared return type.
-    const rows = tx.appointment.groupBy({ by: ['status'], where: own, _count: true });
+    const rows = tx.appointment.groupBy({ by: ['status'], where: appt, _count: true });
     return rows;
   },
-  todayCount: (tx, own, today) => tx.appointment.count({ where: { ...own, appointmentDate: today } }),
-  adminAppointments: (tx, today) =>
+  todayCount: (tx, appt, today) => tx.appointment.count({ where: { ...appt, appointmentDate: today } }),
+  adminAppointments: (tx, appt, today) =>
     Promise.all([
       tx.appointment.findMany({
-        where: { appointmentDate: today },
+        where: { ...appt, appointmentDate: today },
         take: 5,
         orderBy: [{ appointmentTime: 'asc' }, { id: 'asc' }],
       }),
       tx.appointment.findMany({
-        where: { status: 'pending' },
+        where: { ...appt, status: 'pending' },
         take: 3,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       }),
     ]),
-  ownerAppointments: (tx, own, today) =>
+  ownerAppointments: (tx, appt, today) =>
     tx.appointment.findMany({
-      where: { ...own, status: { in: ['pending', 'confirmed'] }, appointmentDate: { gte: today } },
+      where: { ...appt, status: { in: ['pending', 'confirmed'] }, appointmentDate: { gte: today } },
       take: 5,
       orderBy: [{ appointmentDate: 'asc' }, { appointmentTime: 'asc' }, { id: 'asc' }],
     }),

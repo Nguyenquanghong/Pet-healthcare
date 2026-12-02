@@ -41,7 +41,9 @@ export interface ApiSchemas {
     /** Core source revision. Projection search may lag; related DTOs use current Core source. */
     directoryVersion?: number;
     /** AQ-05: only in session responses (login, register, /auth/me). What the shared permission matrix lets this role do; a UI hint, every request is still authorized by the server. */
-    permissions?: ("booking.manage" | "booking.reopen" | "hotel.care-note.write" | "hotel.capacity.manage" | "branch.manage" | "medical-record.write" | "medical-record.assign-doctor" | "medical-record.history" | "medical-record.restore" | "billing.manage" | "billing.audit" | "billing.self-service" | "owner.manage" | "directory.read" | "notification.send" | "clinic-activity.read")[];
+    permissions?: ("booking.manage" | "booking.reopen" | "hotel.care-note.write" | "hotel.capacity.manage" | "branch.manage" | "appointment.capacity.manage" | "medical-record.write" | "medical-record.assign-doctor" | "medical-record.history" | "medical-record.restore" | "billing.manage" | "billing.audit" | "billing.self-service" | "owner.manage" | "directory.read" | "notification.send" | "clinic-activity.read")[];
+    /** M2.2: present only for a staff member or doctor limited to some branches (absent = the whole chain). */
+    branchIds?: string[];
   };
   Pet: {
     id: string;
@@ -194,6 +196,8 @@ export interface ApiSchemas {
     relatedAppointmentId: string | null;
     relatedBookingId: string | null;
     sentByStaffId: string | null;
+    /** M2.3: set only for a branch other than main; null or absent = main or chain-wide. */
+    branchId?: string | null;
     createdAt: string;
     sentAt: string;
   };
@@ -800,5 +804,17 @@ export interface ApiSchemas {
     phone?: string | null;
     openingHours?: string | null;
     isActive?: boolean;
+  };
+  SlotCapacity: {
+    resourceGroup: string;
+    capacity: number;
+    defaultCapacity: number;
+    custom: boolean;
+  };
+  StaffBranches: {
+    id: string;
+    fullName: string;
+    role: "doctor" | "staff";
+    branchIds: string[];
   };
 }

@@ -8,8 +8,10 @@ export const sha256=bytes=>createHash('sha256').update(bytes).digest('hex');
 export function canonical(value){return Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;}
 export const hashValue=value=>sha256(JSON.stringify(canonical(value)));
 const fail=(condition,code)=>{if(!condition)throw new Error('SOURCE_'+code);};
-const roots=['backend','frontend','services','packages','tools/phase2','tools/docker','tools/vendor','benchmarks/phase2','deploy/phase2','phase2-plan','.github'];
-const topFiles=['package.json','package-lock.json','.gitignore','.dockerignore','.env.docker.example','README.md','Dockerfile.frontend','Dockerfile.backend','docker-compose.yml','docker-compose.phase2.yml'];
+// docs, deploy/vm and the three root guides are linked from packaged documents, so a handoff without them has dead links
+// (review 02/12: package links); package-links.test.mjs keeps every relative link of a packaged document inside the package.
+const roots=['backend','frontend','services','packages','tools/phase2','tools/docker','tools/vendor','benchmarks/phase2','deploy/phase2','deploy/vm','docs','phase2-plan','.github'];
+const topFiles=['package.json','package-lock.json','.gitignore','.dockerignore','.env.docker.example','README.md','HUONG_DAN_CHAY.md','VNPAY_SANDBOX.md','kien-truc.md','MANUAL_TEST_CHECKLIST.md','Dockerfile.frontend','Dockerfile.backend','docker-compose.yml','docker-compose.phase2.yml'];
 export function safePath(path){fail(typeof path==='string'&&path.length>0&&!isAbsolute(path)&&!path.includes('\\')&&!path.includes(':')&&!path.includes('\0')&&path.split('/').every(p=>p&&p!=='.'&&p!=='..'),'INVALID_PATH');return path;}
 export function forbidden(path){const parts=path.toLowerCase().split('/'),name=parts.at(-1);return parts.some(p=>['.git','.aws','.codex','.agents','node_modules','dist','generated','test-results','playwright-report','uploads','__pycache__'].includes(p))||name==='.env'||name.startsWith('.env.')&&name!=='.env.example'&&path!=='.env.docker.example'||/\.(pem|key|p12|pfx|dump|bak|zip|tgz|gz|tsbuildinfo)$/i.test(name)||['vite.config.js','vite.config.d.ts'].includes(name);}
 export function inScope(path){return topFiles.includes(path)||roots.some(root=>path.startsWith(root+'/'))||path==='benchmarks/kaggle/fixtureData.mjs'||path==='.env.example';}

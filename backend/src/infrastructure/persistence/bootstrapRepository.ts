@@ -10,20 +10,23 @@ import { todayInVietnam } from '../../domain/validation.js';
 
 type Tx = Prisma.TransactionClient;
 type OwnerScope = { ownerId?: string };
+// The owner filter plus the branch filter (M1 `branchId` / M2.2 the actor's branches): hotel rows, care notes and appointments.
+type BranchScope = OwnerScope & { branchId?: string | { in: string[] } };
 type NotificationScope = { recipientRole: string } | { recipientOwnerId: string };
 
 // The appointment, medical record and medical image queries of the dashboard summary, supplied by legacy (see
 // legacy/infrastructure/persistence/clinicalSources.ts). Every method returns the Prisma call itself and is never
 // `async`: Prisma runs a query when something awaits it, and the Promise.all in `load` starts the queries in its own order.
+// Appointment queries take the branch filter (an appointment has a branch); medical records follow the pet chain-wide.
 export interface ClinicalBootstrapSource {
-  appointmentCount(tx: Tx, own: OwnerScope): Prisma.PrismaPromise<number>;
+  appointmentCount(tx: Tx, appt: BranchScope): Prisma.PrismaPromise<number>;
   medicalCount(tx: Tx, own: OwnerScope): Prisma.PrismaPromise<number>;
   imageCount(tx: Tx, ownerId: string | undefined, own: OwnerScope): Prisma.PrismaPromise<number>;
-  appointmentStatus(tx: Tx, own: OwnerScope): Prisma.PrismaPromise<Array<{ status: string; _count: number }>>;
-  todayCount(tx: Tx, own: OwnerScope, today: Date): Prisma.PrismaPromise<number>;
+  appointmentStatus(tx: Tx, appt: BranchScope): Prisma.PrismaPromise<Array<{ status: string; _count: number }>>;
+  todayCount(tx: Tx, appt: BranchScope, today: Date): Prisma.PrismaPromise<number>;
   // Today's appointments and the pending ones, started together.
-  adminAppointments(tx: Tx, today: Date): Promise<[AppointmentRecord[], AppointmentRecord[]]>;
-  ownerAppointments(tx: Tx, own: OwnerScope, today: Date): Prisma.PrismaPromise<AppointmentRecord[]>;
+  adminAppointments(tx: Tx, appt: BranchScope, today: Date): Promise<[AppointmentRecord[], AppointmentRecord[]]>;
+  ownerAppointments(tx: Tx, appt: BranchScope, today: Date): Prisma.PrismaPromise<AppointmentRecord[]>;
   medicalRecords(tx: Tx, own: OwnerScope, isAdmin: boolean): Prisma.PrismaPromise<MedicalRecordValue[]>;
 }
 
@@ -52,7 +55,7 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
-    hotel: OwnerScope & { branchId?: string },
+    scoped: BranchScope,
   ) {
     const [
       owners,
@@ -72,18 +75,25 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     ] = await Promise.all([
       tx.user.count({ where: isAdmin ? { role: 'owner' } : { id: ownerId } }),
       tx.pet.count({ where: own }),
-      this.clinical ? this.clinical.appointmentCount(tx, own) : Promise.resolve(0),
-      tx.hotelBooking.count({ where: hotel }),
+      this.clinical ? this.clinical.appointmentCount(tx, scoped) : Promise.resolve(0),
+      tx.hotelBooking.count({ where: scoped }),
       this.clinical ? this.clinical.medicalCount(tx, own) : Promise.resolve(0),
       this.clinical ? this.clinical.imageCount(tx, ownerId, own) : Promise.resolve(0),
-      tx.dailyCareNote.count({ where: ownerId ? { booking: own, visibleToOwner: true } : {} }),
+      // A note has the branch of its booking: `scoped` (the owner's bookings and/or the branch filter) applies to
+      // it as it does to the hotel counts; an owner still sees only the notes made visible to them.
+      tx.dailyCareNote.count({
+        where: {
+          ...(ownerId ? { visibleToOwner: true } : {}),
+          ...(Object.keys(scoped).length ? { booking: scoped } : {}),
+        },
+      }),
       this.notifications ? this.notifications.count(tx, notificationsWhere) : Promise.resolve(0),
       tx.pet.groupBy({ by: ['species'], where: own, _count: true }),
-      this.clinical ? this.clinical.appointmentStatus(tx, own) : Promise.resolve([]),
-      tx.hotelBooking.groupBy({ by: ['status'], where: hotel, _count: true }),
+      this.clinical ? this.clinical.appointmentStatus(tx, scoped) : Promise.resolve([]),
+      tx.hotelBooking.groupBy({ by: ['status'], where: scoped, _count: true }),
       this.notifications ? this.notifications.types(tx, notificationsWhere) : Promise.resolve([]),
       this.notifications ? this.notifications.hotelUpdates(tx, notificationsWhere) : Promise.resolve(0),
-      this.clinical ? this.clinical.todayCount(tx, own, today) : Promise.resolve(0),
+      this.clinical ? this.clinical.todayCount(tx, scoped, today) : Promise.resolve(0),
     ]);
     summary.totals = {
       owners,
@@ -112,28 +122,30 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
     own: OwnerScope,
     notificationsWhere: NotificationScope,
     today: Date,
-    hotel: OwnerScope & { branchId?: string },
+    scoped: BranchScope,
   ) {
     if (isAdmin) {
-      const [todayRows, pendingRows] = this.clinical ? await this.clinical.adminAppointments(tx, today) : [[], []];
+      const [todayRows, pendingRows] = this.clinical
+        ? await this.clinical.adminAppointments(tx, scoped, today)
+        : [[], []];
       data.appointments = [...new Map([...todayRows, ...pendingRows].map(row => [row.id, row])).values()];
       const [pending, active] = await Promise.all([
         tx.hotelBooking.findMany({
-          where: { ...hotel, status: 'pending' },
+          where: { ...scoped, status: 'pending' },
           take: 5,
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         }),
         tx.hotelBooking.findMany({
-          where: { ...hotel, status: 'in_stay' },
+          where: { ...scoped, status: 'in_stay' },
           take: 5,
           orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
         }),
       ]);
       data.hotelBookings = [...pending, ...active];
     } else {
-      if (this.clinical) data.appointments = await this.clinical.ownerAppointments(tx, own, today);
+      if (this.clinical) data.appointments = await this.clinical.ownerAppointments(tx, scoped, today);
       data.hotelBookings = await tx.hotelBooking.findMany({
-        where: { ...hotel, status: { in: ['in_stay', 'confirmed'] } },
+        where: { ...scoped, status: { in: ['in_stay', 'confirmed'] } },
         take: 5,
         orderBy: [{ checkIn: 'asc' }, { id: 'asc' }],
       });
@@ -151,13 +163,19 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
         include: { pets: { select: { id: true }, take: 0 } },
       });
   }
-  // M1: `branchId` narrows the hotel figures and rows of the dashboard to one branch; owners and pets stay chain-wide.
-  async load(isAdmin: boolean, ownerId?: string, view: 'session' | 'dashboard' = 'session', branchId?: string) {
+  // M1: `branchId` narrows the hotel and appointment figures and rows of the dashboard to one branch; owners, pets and
+  // medical records stay chain-wide.
+  async load(
+    isAdmin: boolean,
+    ownerId?: string,
+    view: 'session' | 'dashboard' = 'session',
+    branchId?: string | { in: string[] },
+  ) {
     return this.client.$transaction(
       async tx => {
         const data = emptyListData();
         const own = ownerId ? { ownerId } : {};
-        const hotel = branchId ? { ...own, branchId } : own;
+        const scoped = branchId ? { ...own, branchId } : own;
         const notificationsWhere = isAdmin ? { recipientRole: 'admin' } : { recipientOwnerId: ownerId! };
         const summary: BootstrapSummary = {
           totals: {
@@ -192,8 +210,8 @@ export class PrismaBootstrapRepository implements BootstrapRepository {
         }
         if (view === 'dashboard') {
           const today = new Date(`${todayInVietnam()}T00:00:00Z`);
-          await this.dashboardTotals(tx, summary, isAdmin, ownerId, own, notificationsWhere, today, hotel);
-          await this.dashboardRows(tx, data, isAdmin, own, notificationsWhere, today, hotel);
+          await this.dashboardTotals(tx, summary, isAdmin, ownerId, own, notificationsWhere, today, scoped);
+          await this.dashboardRows(tx, data, isAdmin, own, notificationsWhere, today, scoped);
         }
         return { ...data, summary };
       },

@@ -474,7 +474,7 @@ function operationRequests() {
       .filter(method => ['get', 'post', 'put', 'patch', 'delete'].includes(method))
       .map(method => [method.toUpperCase(), path]),
   );
-  assert.equal(operations.length, 78, 'backend/openapi.json declares 78 operations');
+  assert.equal(operations.length, 82, 'backend/openapi.json declares 82 operations');
   return operations.map(([method, path]) => [
     method,
     `${openapi.servers[0].url}${path}`
@@ -553,7 +553,7 @@ async function splitCore({ runtime }) {
 // request through createCoreApp. It shows in the shared routes themselves, which the second pass reaches by sending the same
 // requests to the app behind the split routes (app.locals.domains) straight: there the clinical paths must be plain 404s and
 // no request may read a clinical table.
-test('split Core (Clinic URL, runtime, RSA) answers all 78 operations as admin without touching a clinical table', async () => {
+test('split Core (Clinic URL, runtime, RSA) answers all 82 operations as admin without touching a clinical table', async () => {
   const core = await splitCore({ runtime: true });
   try {
     const through = await sweepAsAdmin(await core.through());

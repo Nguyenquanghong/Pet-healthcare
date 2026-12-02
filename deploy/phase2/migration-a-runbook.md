@@ -1,8 +1,8 @@
 # Runbook migration A: gỡ móc CQRS khỏi Clinic
 
-Áp dụng cho migration [`20261028000100_retire_cqrs_database_hooks`](../../services/clinic/prisma/migrations/20261028000100_retire_cqrs_database_hooks/migration.sql) (commit d505faa) trên stack Compose phase 2. Migration gỡ trigger `read_rebuild_fence` trên 16 bảng cùng hàm của nó, gỡ hai trigger epoch của `appointments`, thu quyền ghi của role runtime trên ba bảng projection, và đóng các dòng outbox `clinic.appointment-read-changed.v1` chưa phát. Phần broker còn lại (queue `clinic-read-v1`) do [`retire-clinic-read-queues.mjs`](../../tools/phase2/retire-clinic-read-queues.mjs) dọn.
+Áp dụng cho migration [`20261028000100_retire_cqrs_database_hooks`](../../services/clinic/prisma/migrations/20261028000100_retire_cqrs_database_hooks/migration.sql) trên stack Compose phase 2. Migration gỡ trigger `read_rebuild_fence` trên 16 bảng cùng hàm của nó, gỡ hai trigger epoch của `appointments`, thu quyền ghi của role runtime trên ba bảng projection, và đóng các dòng outbox `clinic.appointment-read-changed.v1` chưa phát. Phần broker còn lại (queue `clinic-read-v1`) do [`retire-clinic-read-queues.mjs`](../../tools/phase2/retire-clinic-read-queues.mjs) dọn.
 
-Đây không phải rehearsal P7 ([migration-runtime.md](migration-runtime.md)): runbook đó chuyển dữ liệu giữa các DB tổng hợp, còn đây chỉ áp một migration Prisma lên DB Clinic đang có. Các lệnh dưới đây soạn từ `docker-compose.phase2.yml` và mã nguồn, **chưa được chạy trọn vẹn trên một stack deploy**.
+Đây không phải rehearsal P7 ([migration-runtime.md](migration-runtime.md)): runbook đó chuyển dữ liệu giữa các DB tổng hợp, còn đây chỉ áp một migration Prisma lên DB Clinic đang có. Các lệnh bên dưới áp dụng cho tên service/DB của Compose trong repo; đối chiếu cấu hình đích và kiểm bản backup trước khi thực hiện.
 
 Trong PowerShell, đặt một lần cho cả phiên:
 
@@ -15,7 +15,7 @@ function dc { docker compose --env-file .env.docker -f docker-compose.yml -f doc
 1. **Chuẩn bị.**
 
    - Build image mới trước khi dừng gì: `dc build clinic-api clinic-worker clinic-migrate core-billing core-outbox`. Image cũ còn khai báo queue `clinic-read-v1`, nên nếu khởi động lại bằng image cũ thì queue được tạo lại.
-   - Sao lưu DB Clinic: `dc exec clinic-postgres pg_dump -U clinic -Fc nipopeto_clinic > clinic-before-migration-a.dump`. Đây là đường lùi duy nhất (xem "Rollback").
+   - Sao lưu DB Clinic: `dc exec -T clinic-postgres pg_dump -U clinic -Fc nipopeto_clinic -f /tmp/clinic-before-migration-a.dump`, rồi `dc cp clinic-postgres:/tmp/clinic-before-migration-a.dump ./clinic-before-migration-a.dump`. Kiểm file và khả năng restore trên DB riêng trước bước thay đổi; ghi binary dump bằng pg_dump trong container để tránh chuyển mã qua pipeline PowerShell (xem "Rollback").
 
 2. **Drain các writer của Clinic.** Writer là `clinic-api` (HTTP), `clinic-worker` (consumer inbox, relay outbox) và `core-billing` (gọi billing API của Clinic):
    `dc stop clinic-api clinic-worker core-billing`

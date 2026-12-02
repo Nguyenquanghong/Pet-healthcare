@@ -44,6 +44,14 @@ function appointmentDate(value: string) {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
+// CL-02 (review 02/12): an owner books or moves only to a slot that has not started yet, the same instant the
+// availability marks as past. Staff and admins may still record one earlier today (a walk-in, a booking taken at the
+// desk). Here, inside the use case and so inside createOnce: a committed request replays its stored answer later.
+function ownerSlotNotStarted(actor: Actor, date: string, time: string, now = Date.now()) {
+  if (actor.role === 'owner' && vietnamInstant(date, time).getTime() <= now)
+    throw new BusinessError(422, 'The appointment time has already passed.');
+}
+
 export class AppointmentService {
   constructor(
     private readonly deps: AppointmentDependencies,
@@ -57,13 +65,43 @@ export class AppointmentService {
 
   // M1: the branch the request named, as Core answered for it in the same authorize call (scope.ts): Clinic decides
   // here, so Core never answers 409 to the breaker. Main when the request names none.
-  private branchOf(named: unknown): { branchId: string; name?: string } {
+  // M2.1: an inactive branch is still configured (capacity), so only booking refuses it.
+  private branchOf(named: unknown, bookable = true): { branchId: string; name?: string } {
     if (named === undefined || named === null || named === '') return { branchId: DEFAULT_BRANCH_ID };
     const branch = this.deps.appointments.branch();
     if (branch === undefined) throw new BusinessError(503, 'Core directory unavailable. Retry the same request key.');
     if (branch === null) throw new BusinessError(404, 'Không tìm thấy chi nhánh.');
-    if (!branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng tiếp nhận lịch hẹn.');
+    if (bookable && !branch.isActive) throw new BusinessError(409, 'Chi nhánh hiện tạm ngừng tiếp nhận lịch hẹn.');
     return { branchId: branch.id, name: branch.name };
+  }
+
+  // M2.1: places per slot of each resource group at a branch (main when none is named).
+  async capacities(actor: Actor, query: { branchId?: unknown }) {
+    authorize(actor, 'booking.manage');
+    const { branchId } = this.branchOf(query.branchId, false);
+    return { branchId, items: await this.deps.appointments.capacities(branchId) };
+  }
+
+  // M2.1: an admin sets a branch's places per slot; today's and later slots follow, never below what they hold.
+  async setCapacity(actor: Actor, resourceGroup: string, input: { capacity?: unknown; branchId?: unknown }) {
+    authorize(actor, 'appointment.capacity.manage');
+    const capacity = input?.capacity;
+    if (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 0 || capacity > 1000)
+      throw new BusinessError(422, 'Sức chứa phải là số nguyên từ 0 đến 1000.');
+    const { branchId } = this.branchOf(input?.branchId, false);
+    const known = await this.deps.appointments.capacities(branchId);
+    if (!known.some(item => item.resourceGroup === resourceGroup))
+      throw new BusinessError(404, 'Không tìm thấy nhóm dịch vụ.');
+    await this.deps.appointments.setCapacity(
+      branchId,
+      resourceGroup,
+      capacity,
+      vietnamInstant(todayInVietnam(), '00:00'),
+    );
+    const saved = (await this.deps.appointments.capacities(branchId)).find(
+      item => item.resourceGroup === resourceGroup,
+    )!;
+    return { branchId, capacity: saved };
   }
 
   async create(actor: Actor, input: CreateAppointmentInput): Promise<AppointmentRecord> {
@@ -82,6 +120,7 @@ export class AppointmentService {
     if (!validDate(date)) throw new BusinessError(422, 'Enter a valid appointment date.');
     if (!timePattern.test(time)) throw new BusinessError(422, 'Enter a valid appointment time.');
     if (date < todayInVietnam()) throw new BusinessError(422, 'The appointment date cannot be in the past.');
+    ownerSlotNotStarted(actor, date, time);
     // P10: opening hours and slot grid here; overlap and capacity in the database.
     checkSlot(await this.deps.appointments.slotPolicy(type as AppointmentType), time);
 
@@ -109,6 +148,7 @@ export class AppointmentService {
         actionUrl: '/admin/appointments',
         relatedPetId: pet.id,
         relatedAppointmentId: created.id,
+        branchId: branch.branchId,
       });
       return created;
     });
@@ -137,6 +177,7 @@ export class AppointmentService {
     if (!validDate(date)) throw new BusinessError(422, 'Enter a valid appointment date.');
     if (!timePattern.test(time)) throw new BusinessError(422, 'Enter a valid appointment time.');
     if (date < todayInVietnam()) throw new BusinessError(422, 'The appointment date cannot be in the past.');
+    ownerSlotNotStarted(actor, date, time);
     checkSlot(await this.deps.appointments.slotPolicy(existing.type), time);
     return (await this.lifecycle.reschedule(actor, id, input.expectedRevision, {
       appointmentDate: appointmentDate(date),
@@ -157,7 +198,7 @@ export class AppointmentService {
     const doctorId = query.doctorId === undefined || query.doctorId === '' ? null : String(query.doctorId);
     if (doctorId) authorize(actor, 'booking.manage');
     const { branchId } = this.branchOf(query.branchId);
-    const policy = await this.deps.appointments.slotPolicy(type as AppointmentType);
+    const policy = await this.deps.appointments.slotPolicy(type as AppointmentType, branchId);
     const from = vietnamInstant(date, '00:00'),
       to = new Date(from.getTime() + 86_400_000);
     const usage = new Map(
@@ -224,6 +265,7 @@ export class AppointmentService {
       actionUrl: isSpa ? '/owner/spa-booking' : '/owner/appointments',
       relatedPetId: item.appointment.petId,
       relatedAppointmentId: item.appointment.id,
+      branchId: item.appointment.branchId,
     });
   }
 }

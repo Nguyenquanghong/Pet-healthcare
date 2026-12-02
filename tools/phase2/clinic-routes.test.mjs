@@ -19,8 +19,10 @@ const WRITE={writePermission:'medical-record.write'};
 const EXPECTED=[
   ['GET /appointments',{resource:'none',deferred:true}],
   ['GET /appointments/calendar',{resource:'none'}],
-  ['GET /appointments/availability',{resource:'none'}],
-  ['POST /appointments',{resource:'none'}],
+  ['GET /appointments/availability',{resource:'none',branch:'query'}],
+  ['GET /appointments/capacity',{resource:'none',permission:'booking.manage',branch:'query'}],
+  ['PATCH /appointments/capacity/:resourceGroup',{resource:'none',permission:'appointment.capacity.manage',branch:'body'}],
+  ['POST /appointments',{resource:'none',branch:'body'}],
   ['PATCH /appointments/:id/status',{resource:'appointment'}],
   ['PATCH /appointments/:id/reschedule',{resource:'appointment'}],
   ['PATCH /appointments/:id/cancel',{resource:'appointment'}],
@@ -39,13 +41,13 @@ const EXPECTED=[
   ['GET /dashboard/clinic',{resource:'none'}],
   ['GET /dashboard/clinic/activity',{resource:'none',permission:'clinic-activity.read',ignoreQueryPetId:true}],
 ];
-const declared=route=>Object.fromEntries(['resource','permission','writePermission','deferred','ignoreQueryPetId','trimBodyPetId'].filter(key=>route[key]!==undefined).map(key=>[key,route[key]]));
+const declared=route=>Object.fromEntries(['resource','permission','writePermission','deferred','ignoreQueryPetId','trimBodyPetId','branch'].filter(key=>route[key]!==undefined).map(key=>[key,route[key]]));
 
-test('the registry declares the 21 routes, in the order Express matches them, with the scope of the design',()=>{
+test('the registry declares the 23 routes, in the order Express matches them, with the scope of the design',()=>{
   assert.deepEqual(registry.map(name),EXPECTED.map(([route])=>route));
   for(const [index,[route,scope]] of EXPECTED.entries())assert.deepEqual(declared(registry[index]),scope,route);
   assert.equal(registry.filter(route=>route.writePermission).length,9,'the nine medical routes ask medical-record.write, the three GETs included');
-  assert.equal(registry.filter(route=>typeof route.handler==='function').length,21);
+  assert.equal(registry.filter(route=>typeof route.handler==='function').length,23);
 });
 test('the registry passes assertRoutes',()=>{
   assert.doesNotThrow(()=>assertRoutes(registry));
@@ -102,7 +104,7 @@ test('assertRoutes ties resource to :id both ways: a path that names :id has a r
   assert.doesNotThrow(()=>assertRoutes([{...ok,path:'/x/:id/y',method:'post',resource:'medicalRecord'}]),'a POST with an id');
   assert.doesNotThrow(()=>assertRoutes([{...ok,path:'/x/:ownerId'}]),'another parameter is not the resource id');
   for(const route of registry)assert.equal(/\/:id(\/|$)/.test(route.path),route.resource!=='none',name(route)+': :id in the path exactly when the route has a resource');
-  assert.equal(registry.filter(route=>route.resource!=='none').length,11,'eleven of the 21 routes name a resource');
+  assert.equal(registry.filter(route=>route.resource!=='none').length,11,'eleven of the 23 routes name a resource');
 });
 test('assertRoutes refuses a method and path declared twice, and names them in cause only',()=>{
   assert.throws(()=>assertRoutes([ok,{...ok}]),error=>error.message==='CLINIC_ROUTE_SCOPE_REQUIRED'&&error.cause.route==='get /x'&&/twice/.test(error.cause.reason));
@@ -161,9 +163,9 @@ test('the first handler of every route is its PEP: it asks Core once, hands the 
     assert.ok(res.locals.directory instanceof RequestDirectory,name(route)+': the handler gets the directory the PEP built');
   }
 });
-test('the PEP of a route that asks a permission refuses a role without it before anything else: the nine medical routes (HEAD of their GETs too) and the activity read',async()=>{
+test('the PEP of a route that asks a permission refuses a role without it before anything else: the nine medical routes (HEAD of their GETs too), the activity read and the two M2.1 capacity routes',async()=>{
   const asking=registry.filter(route=>route.writePermission||route.permission);
-  assert.equal(asking.length,10);
+  assert.equal(asking.length,12);
   for(const route of asking){
     const world=mounted(route),{error,nexted}=await world.run({role:'owner',method:route.method==='get'&&route.writePermission?'HEAD':route.method.toUpperCase()});
     assert.equal(error?.status,403,name(route)+': an owner stops at the PEP');

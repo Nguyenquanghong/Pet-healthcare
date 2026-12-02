@@ -53,7 +53,7 @@ test('AQ-05: tokens issued before the last password change are revoked; same-sec
   for(const key of ['JWT_PRIVATE_KEY','JWT_PUBLIC_KEY','JWT_ISSUER','JWT_AUDIENCE','JWT_KEY_ID'])delete process.env[key];
   process.env.JWT_SECRET=randomBytes(32).toString('hex');
   let account={id:'fixture',role:'owner',passwordChangedAt:null};
-  const db={user:{findUnique:async query=>{assert.deepEqual(query.select,{id:true,role:true,passwordChangedAt:true});return account;}}};
+  const db={user:{findUnique:async query=>{assert.deepEqual(query.select,{id:true,role:true,passwordChangedAt:true,branchIds:true});return {branchIds:[],...account};}}};
   const app=express();app.use('/api',currentAccount(db));app.use((_req,res)=>res.json({ok:true}));
   const server=app.listen(0,'127.0.0.1');await once(server,'listening');
   const at=seconds=>jwt.sign({role:'owner',iat:seconds},process.env.JWT_SECRET,{algorithm:'HS256',subject:'fixture',expiresIn:'1h'});
