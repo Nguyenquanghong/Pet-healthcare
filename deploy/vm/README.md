@@ -175,3 +175,49 @@ Giới hạn của các số này:
 **Sau cao điểm:** backup thêm một bản, chạy `install.sh --public-url https://<tên-miền> --size small`, rồi resize VM về 4 vCPU.
 
 **Tải tăng bất ngờ (dịch bệnh):** tăng dần qua nhiều ngày, không trong vài giây. Theo dõi p95 và CPU trên Grafana và theo ngưỡng cảnh báo trong `deploy/phase2/alerts.json`, rồi nâng cấu hình như trên. Tự động hóa hoàn toàn (tự thêm instance, tự thêm máy) là việc của Kubernetes (HPA, cluster autoscaler); xem phần phương án trong ADR-P16.
+
+### 12.1 Kiểm resize demo peak → small → peak
+
+`install.sh` cập nhật stack và chờ các service healthy, rồi so tập container Core/Clinic với lần refresh proxy đã hoàn tất. Khi tập này đổi (kể cả recreate cùng số replica), script restart **clinic-gateway trước, chờ healthy, rồi frontend và chờ healthy**. Việc restart bỏ DNS peer và kết nối keepalive tới container đã xóa; vẫn giữ `max_fails=0` để không loại nhầm replica vừa phục hồi. Mốc thành công nằm trong `.vm-private/demo-upstreams-<PROJECT>.txt`, chỉ được thay sau cả hai health gate. Nếu lỗi, chạy lại cùng lệnh install; không sửa mốc bằng tay.
+
+Đây là thay đổi có **gián đoạn ngắn**, không phải rolling deployment bảo đảm zero-loss: frontend chỉ có một instance; Compose có thể dừng/recreate API và các kết nối đang dùng proxy có thể bị cắt. Core có thể còn chờ hết cửa sổ circuit breaker trước lần probe kế tiếp. Health container không thay cho kiểm hành trình Clinic qua ingress.
+
+Trên project demo được phép bảo trì, giữ nguyên public URL và `--image-port` nếu đã đổi cổng ảnh. Tạo backup theo mục 10, ghi phiên bản và kết quả từng lệnh. Không chạy đồng thời các lần install hoặc bài load dùng chung stack.
+
+Ở terminal thứ nhất, dùng token của tài khoản thử có quyền đọc lịch và theo dõi một GET mỗi giây (không phải benchmark). Xác nhận probe trả 200 trước khi bắt đầu resize; nếu nhận 401/403, kiểm tra phiên và quyền trước:
+
+```bash
+PUBLIC_URL='https://ten-mien-demo'
+read -r -s -p 'JWT tài khoản thử: ' RESIZE_TOKEN; printf '\n'
+umask 077
+mkdir -p .vm-private/resize
+RESIZE_LOG=".vm-private/resize/$(date -u +%Y%m%dT%H%M%SZ).csv"
+printf 'utc,status\n' > "$RESIZE_LOG"
+while :; do
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "$RESIZE_TOKEN" |
+    curl --config - --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 5 \
+      "$PUBLIC_URL/api/appointments?page=1&pageSize=1") || status=transport
+  printf '%s,%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$status" | tee -a "$RESIZE_LOG"
+  sleep 1
+done
+```
+
+Ở terminal thứ hai, đi hết vòng trên cùng project/volume, chờ lệnh trước exit 0 rồi mới chạy lệnh sau:
+
+```bash
+PUBLIC_URL='https://ten-mien-demo'
+sudo bash deploy/vm/install.sh --public-url "$PUBLIC_URL" --size peak
+sudo bash deploy/vm/install.sh --public-url "$PUBLIC_URL" --size small
+sudo bash deploy/vm/install.sh --public-url "$PUBLIC_URL" --size peak
+sudo bash deploy/vm/compose.sh ps -a
+```
+
+Giữ probe ít nhất 30 giây sau mỗi lần install hoàn tất; kiểm thêm list/detail Clinic bằng tài khoản thử. Ghi mọi status khác 200 hoặc lỗi transport và thời điểm phục hồi; không bỏ mẫu lỗi hay tự retry để đổi kết luận thành PASS. Chỉ khi toàn bộ mẫu của lượt thử đều 200 mới ghi “không quan sát thấy request GET lỗi trong lượt này”, kèm số mẫu/thời gian. Nếu lỗi còn tiếp diễn sau khi script hoàn tất, giữ log Core, clinic-gateway và frontend để điều tra; không coi health xanh là đủ.
+
+GET probe không chứng minh giao dịch ghi không mất/trùng. Với thao tác ghi đã timeout, tra lại resource/operation và retry cùng Idempotency-Key theo contract trước khi đối soát. Các bước trên là hướng dẫn kiểm trên môi trường được phép, chưa phải bằng chứng vòng resize đã chạy trên VM.
+
+Kiểm local phần điều phối (cần Node 24 và Bash/Git Bash, không gọi Docker):
+
+```powershell
+node --test tools/docker/demo-resize.test.mjs
+```
