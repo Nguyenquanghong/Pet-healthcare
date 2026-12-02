@@ -88,8 +88,22 @@ row('the inbox (through Core on both routes)', { gateway: n.status }, n.status =
 const newPassword = 'Probe-' + randomUUID();
 const changed = await call(gateway, 'POST', '/api/auth/me/password', { token, body: { currentPassword: password, newPassword, confirmPassword: newPassword } });
 row('the password is changed', { gateway: changed.status }, changed.status === 204);
+// With Clinic's local read authorization (ADR-P18) a read may still pass until the change reaches Clinic's replica:
+// PROBE_REVOCATION_GRACE_MS (run.sh: 5000 with LOCAL_READ_AUTH=1, else 0) bounds that window, and the lag measured here
+// on the real broker and database is printed. Writes and the Core route must refuse at once.
+const grace = Number(process.env.PROBE_REVOCATION_GRACE_MS ?? 0);
+const changedAt = Date.now();
+const oldWrite = await call(gateway, 'POST', '/api/appointments', { token, key: randomUUID(), body: { petId: pet.id, type: 'general_checkup', serviceName: 'Khám định kỳ', date: '2097-01-04', time: '09:00' } });
+row('a write with the old token is refused at once (gateway)', { gateway: oldWrite.status }, [401, 403].includes(oldWrite.status));
 r = await both('GET', '/api/appointments', { token });
-row('the old token is refused after the password change', statuses(r), same(r, [401, 403]), r.gateway.status === r.core.status ? '' : 'routes differ');
+let lag = 0;
+while (![401, 403].includes(r.gateway.status) && Date.now() - changedAt < grace) {
+  await new Promise(ok => setTimeout(ok, 50));
+  r.gateway = await call(gateway, 'GET', '/api/appointments', { token });
+  lag = Date.now() - changedAt;
+}
+row('the old token is refused after the password change', statuses(r), [401, 403].includes(r.gateway.status) && [401, 403].includes(r.core.status),
+  grace ? `gateway read refused after ${lag} ms (grace ${grace} ms)` : r.gateway.status === r.core.status ? '' : 'routes differ');
 const login = await call(gateway, 'POST', '/api/auth/owner/login', { body: { email, password: newPassword }, key: randomUUID() });
 r = await both('GET', '/api/appointments', { token: login.json?.token });
 row('a new login lists appointments on both routes', statuses(r), same(r, 200));

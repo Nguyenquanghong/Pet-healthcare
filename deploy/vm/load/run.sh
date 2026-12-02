@@ -16,6 +16,8 @@
 #   sudo bash deploy/vm/load/run.sh --route clinic-direct --clinic 3   # A/B of the Core hop: Clinic's prefixes go from the
 #                                                            # gateway straight to the Clinic balancer (frontend.clinic-direct.conf.template);
 #                                                            # --clinic N (1-4) sets the Clinic instances, Core stays at --size
+#   sudo LOCAL_READ_AUTH=1 bash deploy/vm/load/run.sh --route clinic-direct   # Clinic decides reads from its directory
+#                                                            # replica (CLINIC_LOCAL_READ_AUTH, ADR-P18; code that has it)
 # The demo (pet-demo) is stopped for the run, so the two do not share CPUs, and started again at the end, also on
 # failure. Every run starts pet-load on fresh volumes (its previous load data is deleted; the demo's never is). Results (with the fixture's tokens, so private) go to .vm-private/load/<UTC stamp>/.
 # The generator (Locust) and the resource sampler run on CPU 0; every container of pet-load on the other CPUs.
@@ -144,11 +146,19 @@ echo "== pet-load stack"
 bash deploy/vm/install.sh --public-url "$BASE" --size "$SIZE" --image-port 8334 --skip-docker-install > "$OUT/install.log" 2>&1 \
   || { tail -n 30 "$OUT/install.log"; fail "pet-load did not start; see $OUT/install.log"; }
 grep -E '^(ok|FAIL)' "$OUT/install.log"
-if [ -n "$CLINIC_N" ]; then
-  # Only the Clinic instances change; Core keeps the count of --size. --wait: every instance healthy before the load.
-  echo "== $CLINIC_N Clinic instance(s), $(env_get CORE_API_REPLICAS) Core"
-  env_set CLINIC_API_REPLICAS "$CLINIC_N"
-  compose up -d --wait clinic-api >> "$OUT/install.log" 2>&1 || fail "Clinic did not scale to $CLINIC_N; see $OUT/install.log"
+# ADR-P18 (prototype): LOCAL_READ_AUTH=1 lets Clinic decide reads from its directory replica. Set explicitly on every run,
+# so a value left in .env.load by an earlier run never leaks into this one.
+LOCAL_READ_AUTH=${LOCAL_READ_AUTH:-0}
+[[ "$LOCAL_READ_AUTH" =~ ^[01]$ ]] || fail "LOCAL_READ_AUTH 0|1"
+RESTACK=
+if [ "$(env_get CLINIC_LOCAL_READ_AUTH | grep . || echo 0)" != "$LOCAL_READ_AUTH" ]; then
+  env_set CLINIC_LOCAL_READ_AUTH "$LOCAL_READ_AUTH"; RESTACK=1
+fi
+[ -n "$CLINIC_N" ] && { env_set CLINIC_API_REPLICAS "$CLINIC_N"; RESTACK=1; }
+if [ -n "$RESTACK" ]; then
+  # Only the Clinic instances and the flag change; Core keeps the count of --size. --wait: every instance healthy first.
+  echo "== $(env_get CLINIC_API_REPLICAS) Clinic instance(s), $(env_get CORE_API_REPLICAS) Core, local read auth $LOCAL_READ_AUTH"
+  compose up -d --wait --wait-timeout 300 >> "$OUT/install.log" 2>&1 || fail "the stack did not settle after the change; see $OUT/install.log"
   # clinic-gateway re-reads Docker's DNS only every 10 s and never marks an instance down (max_fails=0): after a scale-in
   # it still sent requests to the removed instance, and Core answered 502 (fixture, 02/12/2026). Restarted, it resolves
   # the instances that exist now. The gateway (frontend) is restarted after it for the same reason: it caches
@@ -172,6 +182,7 @@ if [ "$ROUTE" = clinic-direct ]; then
   echo "== route probe (gateway vs Core)"
   docker run --rm --network "${PROJECT}_default" --cpuset-cpus "$GEN_CPUS" \
     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" \
+    -e PROBE_REVOCATION_GRACE_MS="$([ "$LOCAL_READ_AUTH" = 1 ] && echo 5000 || echo 0)" \
     node:24-bookworm-slim node /load/route-probe.mjs http://frontend:8080 "http://api:$(env_get PORT | grep . || echo 5000)" \
     > "$OUT/route-probe.txt" 2>&1 || { cat "$OUT/route-probe.txt"; fail "route probe failed; see $OUT/route-probe.txt"; }
   tail -n 1 "$OUT/route-probe.txt"
@@ -536,7 +547,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,"branches":$LOAD_BRANCHES,
  "arch":"$ARCH","fault":"$FAULT","fault_at":$FAULT_AT,"fault_seconds":$FAULT_SECONDS,"user_groups":$([ "$FAULT" = none ] && echo false || echo true),
- "size":"$SIZE","route":"$ROUTE","core_replicas":$(env_get CORE_API_REPLICAS),"clinic_replicas":$(env_get CLINIC_API_REPLICAS),"generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
+ "size":"$SIZE","route":"$ROUTE","local_read_auth":$LOCAL_READ_AUTH,"core_replicas":$(env_get CORE_API_REPLICAS),"clinic_replicas":$(env_get CLINIC_API_REPLICAS),"generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
  "workload":"PCN mix with bridge booking grid (deploy/vm/load/locustfile.py)","limits":"per-IP and per-QR limits raised (docker-compose.load.yml); per-account limits default"}
@@ -619,6 +630,9 @@ if [ "$ARCH" = split ]; then
     echo "INFO route $ROUTE, $(env_get CORE_API_REPLICAS) Core + $(env_get CLINIC_API_REPLICAS) Clinic"
     echo "INFO Core /internal calls during the load: $(prom "sum(increase(pet_http_duration_seconds_count{job=\"core\",route=\"/internal/:scope\"}[${WINDOW}s]))")"
     echo "INFO Clinic requests during the load: $(prom "sum(increase(pet_http_duration_seconds_count{job=\"clinic\",route!~\"/health.*|/metrics\"}[${WINDOW}s]))")"
+    if [ "$LOCAL_READ_AUTH" = 1 ]; then
+      echo "INFO Clinic reads decided locally: $(prom "sum(increase(pet_local_read_authorizations_total{job=\"clinic\"}[${WINDOW}s]))"), sent to Core: $(prom "sum(increase(pet_local_read_fallbacks_total{job=\"clinic\"}[${WINDOW}s]))")"
+    fi
   } | tee -a "$OUT/summary.txt"
 fi
 # Where the load's bookings (the 2099+ grid) landed, per branch, and whether any slot went above its capacity.
