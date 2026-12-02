@@ -21,6 +21,7 @@ import { useSession } from "../../store/SessionContext";
 import { useSearchParams } from "react-router-dom";
 import { formatDate, formatDateTime } from "../../utils/date";
 import { branchName, useBranches } from "../../services/useBranches";
+import { MAIN_BRANCH_ID } from "../../types/branch";
 import { BranchBadge, BranchFilter } from "../../components/ui/BranchSelect";
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = { cash: "Tiền mặt", bank_transfer: "Chuyển khoản", credit_card: "Thẻ", qr_code: "QR", vnpay: "VNPay" };
@@ -50,7 +51,7 @@ export function AdminBillingPage() {
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [branchFilter, setBranchFilter] = useState("all");
-  const { branches } = useBranches();
+  const { branches, records: branchRecords } = useBranches();
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [paymentEvents, setPaymentEvents] = useState<PaymentEvent[]>([]);
@@ -377,10 +378,16 @@ export function AdminBillingPage() {
                   <p className="text-xs text-slate-500 font-semibold mt-0.5">
                     Bệnh viện Thú y & Khách sạn Thú cưng Nhật Bản
                   </p>
-                  <p className="text-xs text-slate-500 mt-1">
-                    18 Phạm Hùng, Phường Mỹ Đình 2, Nam Từ Liêm, Hà Nội
-                  </p>
-                  <p className="text-xs text-slate-500">Hotline: 1900 6868 &bull; Website: niponeto.vn</p>
+                  {/* FRONT-INVOICE-BRANCH (review 02/12): the issuing branch's own name, address and phone, never a fixed one. */}
+                  {(() => {
+                    const issuer = branchRecords.find(branch => branch.id === (selectedInvoice.branchId ?? MAIN_BRANCH_ID));
+                    const name = issuer?.name ?? branchName(branches, selectedInvoice.branchId);
+                    return <>
+                      {name && <p className="text-xs font-semibold text-slate-700 mt-1">{name}</p>}
+                      {issuer?.address && <p className="text-xs text-slate-500">{issuer.address}</p>}
+                      {issuer?.phone && <p className="text-xs text-slate-500">Hotline: {issuer.phone}</p>}
+                    </>;
+                  })()}
                 </div>
 
                 <div className="text-right">

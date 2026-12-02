@@ -11,7 +11,15 @@ export function useBranches({ enabled = true }: { enabled?: boolean } = {}) {
   const query = useApiQuery<{ items: Branch[] }>("/branches", { enabled: enabled && Boolean(authRole) });
   const loaded = query.data?.items ?? [];
   const branches: BranchOption[] = loaded.length ? loaded : FALLBACK_BRANCHES;
-  return { branches, loading: query.loading, error: query.error };
+  // `records` keeps the loaded rows whole (address, phone, hours) for a page that prints them; empty until loaded.
+  return { branches, records: loaded, loading: query.loading, error: query.error };
+}
+
+// Full branch records (address, phone, opening hours) for pages that show them. Read once, never polled. Every
+// signed-in role may read the active ones; `includeInactive` needs branch.manage (the server answers 403 otherwise).
+export type BranchListQuery = ReturnType<typeof useApiQuery<{ items: Branch[] }>>;
+export function useBranchList({ includeInactive = false }: { includeInactive?: boolean } = {}): BranchListQuery {
+  return useApiQuery<{ items: Branch[] }>(includeInactive ? "/branches?includeInactive=true" : "/branches");
 }
 
 // M2.2: a staff member or doctor limited to some branches (session `branchIds`) is offered only those that are

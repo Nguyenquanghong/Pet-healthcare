@@ -17,7 +17,7 @@ async function fixture(page:Page,role:'owner'|'admin',invoicePatch:Record<string
     if(url.pathname==='/api/auth/me')return json({user:{...owner,id:role==='owner'?owner.id:'p4-ui-admin',role}});
     if(url.pathname==='/api/bootstrap')return control.failRefresh?json({error:'Refresh unavailable'},503):json(state);
     if(url.pathname==='/api/notifications/unread-count')return json({unread:0,asOf:new Date().toISOString()});
-    if(url.pathname==='/api/branches')return json({items:[{id:'main',code:'MAIN',name:'Nippon Pet Care',address:null,phone:null,openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'}]});
+    if(url.pathname==='/api/branches')return json({items:[{id:'main',code:'MAIN',name:'Nippon Pet Care',address:null,phone:null,openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'},{id:'cn2',code:'CN2',name:'Fixture CN2',address:'Fixture address CN2',phone:'0900 000 002',openingHours:null,isActive:true,createdAt:'2026-11-30T00:00:00Z',updatedAt:'2026-11-30T00:00:00Z'}]});
     if(url.pathname==='/api/payments/options')return json({vnpayEnabled:false,bankTransfer:null});
     if(url.pathname==='/api/invoices/summary')return json({received:0,hotel:0,appointment:0,outstanding:0,paidCount:0,unpaidCount:0});
     if(url.pathname==='/api/invoices'&&url.searchParams.has('appointmentId')&&control.failLookup)return json({error:'Lookup unavailable'},503);
@@ -101,4 +101,19 @@ test('a failed VNPay reconcile is shown on the billing list and cleared by a suc
   await expect(page.getByText('Đã đối soát.', {exact: true})).toBeVisible();
   await expect(page.getByRole('alert').filter({hasText: 'Chưa đối soát được VNPay'})).toHaveCount(0);
   expect(api.reconciles).toBe(2);
+});
+
+// FRONT-INVOICE-BRANCH (review 02/12): the printed invoice names the branch that issued it, with its own address and
+// phone, not a fixed head-office address.
+test('a printed invoice shows the issuing branch, not a fixed address', async ({page}) => {
+  const api = await fixture(page, 'admin', {branchId: 'cn2'});
+  api.pending = false;
+  await page.goto('/admin/billing');
+  await page.getByRole('button', {name: /Xem \/ In/}).first().click();
+  const sheet = page.getByRole('dialog', {name: 'Chi tiết hóa đơn'});
+  await expect(sheet).toContainText('Fixture CN2');
+  await expect(sheet).toContainText('Fixture address CN2');
+  await expect(sheet).toContainText('Hotline: 0900 000 002');
+  await expect(sheet).not.toContainText('18 Phạm Hùng');
+  await expect(sheet).not.toContainText('1900 6868');
 });
