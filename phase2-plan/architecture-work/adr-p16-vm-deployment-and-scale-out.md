@@ -65,6 +65,21 @@ Thiết kế: VM 8 vCPU, `peak` (2 Core), Clinic 1/2/3, mỗi ô 2 lượt, vòn
 - Giới hạn: một VM, máy tạo tải một tiến trình (CPU 40–54% ở 1.200 user), HTTP loopback, DB mới; lệch giữa hai lượt cùng ô tới 4%. Demo vẫn đi qua Core (mục Quyết định); `clinic-direct` là biến thể đo, không có circuit breaker của gateway phía trước Clinic.
 - Hướng sửa nút nghẽn: Clinic tự kiểm quyền cho request đọc bằng bản sao danh bạ cập nhật qua sự kiện (`directorySync.ts`), đổi thu hồi tức thì lấy thu hồi sau độ trễ sự kiện; request ghi vẫn kiểm với Core. Prototype cache giữ kiểm đồng bộ (`codex/clinic-auth-cache-prototype`, `70d51c0`) an toàn nhưng không giảm số lần gọi, nên không gộp.
 
+## Clinic tự kiểm quyền đọc (ADR-P18, prototype), cùng ngày
+
+Đo trên VM 02/12 (`pet-load`, 1.200 user, mỗi ô 2 lượt, vòng 2 ngược thứ tự; prototype `codex/clinic-local-read-auth` `82f56f6` chưa gộp, bộ đo `c14480c`):
+
+| Cấu hình (đi thẳng, 2 Core) | 1 Clinic | 3 Clinic | Clinic tự quyết |
+|---|---|---|---|
+| Tắt (hiện tại) | 851 req/s (852, 850) | 843 req/s (847, 839) | 0% |
+| Bật, thời hạn bản ghi 2 s (mặc định ADR-P18) | 597 req/s (599, 596) | 773 req/s (779, 767) | 11% / 25% |
+| Bật, thời hạn 10 s | 681 req/s (683, 679) | 867 req/s (862, 873) | 64% / 70% |
+
+- Độ trễ thu hồi thật (RabbitMQ, PostgreSQL thật): request đọc bằng token cũ bị từ chối sau 146 ms; request ghi bị từ chối ngay.
+- Khi bật, nút nghẽn chuyển từ Core sang Clinic: nhân Clinic 1 → 3 tăng 27–30% (khi tắt: không đổi). Đây là lần đầu nhân Clinic có tác dụng.
+- Nhưng trên một VM 8 vCPU, tổng CPU (~87%) là trần: tốt nhất (10 s, 3 Clinic) chỉ hơn khi tắt khoảng 3%; với 1 Clinic, bật làm chậm 20–30% vì Clinic thêm việc đọc/ghi bản sao. Thời hạn 2 s quá ngắn so với nhịp đọc của mỗi người dùng nên ít trúng.
+- Kết luận: không bật trước buổi bảo vệ; lợi ích chỉ có thể thấy khi Clinic chạy trên máy riêng (chưa đo).
+
 ## Rà soát độc lập sau khi triển khai (28/11)
 
 Một agent rà soát (code-reviewer) đọc lại toàn bộ thay đổi; mỗi phát hiện được kiểm chứng trước khi sửa, và mỗi chặng sửa là một commit riêng.

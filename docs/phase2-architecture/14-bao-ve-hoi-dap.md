@@ -195,6 +195,18 @@ Phạm vi source: `b1a2812` có cờ/bộ đo local-read trong runner và probe,
 
 ### Throughput của prototype local-read
 
-<!-- local-read 02/12: Claude điền -->
+Đo trên VM 02/12 (`pet-load`, 1.200 user, mỗi ô 2 lượt, vòng 2 ngược thứ tự; prototype `codex/clinic-local-read-auth` `82f56f6` chưa gộp, bộ đo `c14480c`):
+
+| Cấu hình (đi thẳng, 2 Core) | 1 Clinic | 3 Clinic | Clinic tự quyết |
+|---|---|---|---|
+| Tắt (hiện tại) | 851 req/s (852, 850) | 843 req/s (847, 839) | 0% |
+| Bật, thời hạn bản ghi 2 s (mặc định ADR-P18) | 597 req/s (599, 596) | 773 req/s (779, 767) | 11% / 25% |
+| Bật, thời hạn 10 s | 681 req/s (683, 679) | 867 req/s (862, 873) | 64% / 70% |
+
+- Độ trễ thu hồi thật (RabbitMQ, PostgreSQL thật): request đọc bằng token cũ bị từ chối sau 146 ms; request ghi bị từ chối ngay.
+- Khi bật, nút nghẽn chuyển từ Core sang Clinic: nhân Clinic 1 → 3 tăng 27–30% (khi tắt: không đổi). Đây là lần đầu nhân Clinic có tác dụng.
+- Nhưng trên một VM 8 vCPU, tổng CPU (~87%) là trần: tốt nhất (10 s, 3 Clinic) chỉ hơn khi tắt khoảng 3%; với 1 Clinic, bật làm chậm 20–30% vì Clinic thêm việc đọc/ghi bản sao. Thời hạn 2 s quá ngắn so với nhịp đọc của mỗi người dùng nên ít trúng.
+- Kết luận: không bật trước buổi bảo vệ; lợi ích chỉ có thể thấy khi Clinic chạy trên máy riêng (chưa đo).
+
 
 Nguồn quy trình kiểm: [load runner và cờ local-read](../../deploy/vm/load/run.sh), [route probe kiểm token cũ ở đường đọc/ghi](../../deploy/vm/load/route-probe.mjs). Nhãn ADR-P18 ở đây chỉ thiết kế thử nghiệm, không phải liên kết tới một ADR đã có trong snapshot.
