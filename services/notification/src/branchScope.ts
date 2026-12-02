@@ -62,13 +62,13 @@ export function branchScopeVerifier(config: {
 // signs the scope into X-Branch-Scope for every such actor, whole chain included (no new credential, no extra Core call
 // per inbox request as in ADR-P15, no replicated table that lags a change). A request without a valid proof for this very
 // token owner gets 403 and no inbox row, never the whole chain. Admins and owners are never limited and need none.
-// Mounted on every route but /send, so a route added later is limited by default; /send reads no inbox row (its recipient
+// Mounted on every route but POST /send, so a route added later is limited by default; /send reads no inbox row (its recipient
 // is an owner, chain-wide, and Core's authorize-send is its check). Only this middleware may give an actor `branchIds`.
 export const limitedToBranches =
   (verify?: BranchScopeVerifier): RequestHandler =>
   (req, res, next) => {
     const actor: Actor = res.locals.actor;
-    if (req.path === '/send' || !branchAssignable(actor.role)) {
+    if ((req.method === 'POST' && req.path === '/send') || !branchAssignable(actor.role)) {
       next();
       return;
     }

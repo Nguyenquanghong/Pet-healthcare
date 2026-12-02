@@ -243,6 +243,21 @@ test('Notification proxy: a branch-limited staff member or doctor gets a signed 
   }, account);
 });
 
+test('Notification proxy: a Core that cannot sign the proof answers 500 and sends nothing downstream', async () => {
+  await gateway({}, async ({ base, token, state }) => {
+    const key = process.env.JWT_PRIVATE_KEY;
+    const before = state.calls.length;
+    delete process.env.JWT_PRIVATE_KEY;
+    try {
+      const res = await fetch(base + '/api/notifications/unread-count', { headers: { Authorization: `Bearer ${token}` } });
+      assert.equal(res.status, 500);
+      assert.equal(state.calls.length, before, 'no request reaches Notification without its proof');
+    } finally {
+      process.env.JWT_PRIVATE_KEY = key;
+    }
+  }, { role: 'staff', branchIds: ['cn2'] });
+});
+
 test('Notification proxy: admins and owners are never limited, so no proof is sent and a forged one is dropped; Clinic never gets one', async () => {
   for (const role of ['admin', 'owner']) {
     await gateway({}, async ({ base, token, state }) => {

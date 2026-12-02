@@ -1,5 +1,12 @@
 import type { Request, RequestHandler } from 'express';
-import { CircuitBreaker, CircuitOpenError, integer, traceHeaders } from '@nipopeto/runtime';
+import {
+  CircuitBreaker,
+  CircuitOpenError,
+  currentRequestId,
+  integer,
+  reportUnexpected,
+  traceHeaders,
+} from '@nipopeto/runtime';
 
 // P08 part A: Gateway Routing for the split services. What differs per downstream
 // (prefixes, headers, timeout, messages) is data; forwarding, isolation and error
@@ -73,8 +80,15 @@ export function serviceProxy(target: ProxyTarget, breaker = gatewayBreaker(targe
       res.status(404).json({ error: target.notFoundMessage });
       return;
     }
-    // Built before the breaker: a fault here is Core's own, not the downstream's, and fails the request.
-    const actorHeaders = target.actorHeaders?.(req) ?? {};
+    // Built before the breaker: a fault here is Core's own (e.g. no signing key), not the downstream's. It is logged and
+    // answered 500, never counted against the downstream's breaker.
+    let actorHeaders: Record<string, string>;
+    try {
+      actorHeaders = target.actorHeaders?.(req) ?? {};
+    } catch (error) {
+      res.status(500).json(reportUnexpected('core', error, currentRequestId()));
+      return;
+    }
     let response: Response;
     try {
       response = await breaker.run(() => send(target, req, url, actorHeaders), isDependencyFailure);

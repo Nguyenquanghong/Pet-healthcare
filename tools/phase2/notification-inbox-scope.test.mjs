@@ -214,6 +214,8 @@ test('manual send reads no inbox row, so it needs no proof; the inbox routes aro
     const sent = await call('/send', { token, method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'scope-key-0001' } });
     assert.equal(sent.status, 422);
     assert.equal((await call('/unread-count', { token })).status, 403);
+    // Only POST /send is exempt: another method on the same path is an inbox route like any other.
+    assert.equal((await call('/send', { token, method: 'DELETE' })).status, 403);
   });
 });
 
