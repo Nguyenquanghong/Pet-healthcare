@@ -45,6 +45,26 @@ Các rule kiến trúc vẫn giữ nguyên:
 - **Tiêm dại** (QS-28): 1.000 chủ nuôi giành 38 chỗ → đúng 38, p95 22 ms, 8/8 kiểm (2 kiểm do DB bảo đảm).
 - **Backup** (QS-30): khôi phục 3 DB trong 12 s, số dòng khớp.
 
+## A/B chặng Core trên đường đi của Clinic (02/12)
+
+Câu hỏi: nhân Clinic không thêm thông lượng có phải vì mọi request `/api` đi qua Core không? Bộ đo thêm `run.sh --route clinic-direct` (cổng gửi prefix của Clinic thẳng tới `clinic-gateway`, cùng bộ cân bằng mà Core dùng, nên hai route chỉ khác chặng Core; Notification vẫn qua Core) và `--clinic N`. Trước mỗi lượt đi thẳng, `route-probe.mjs` so cùng thao tác qua hai đường: 13/13 khớp (không token, token sai, đặt lịch, gửi lại cùng Idempotency-Key, token cũ sau đổi mật khẩu đều 401 trên cả hai).
+
+Thiết kế: VM 8 vCPU, `peak` (2 Core), Clinic 1/2/3, mỗi ô 2 lượt, vòng 2 chạy ngược thứ tự vòng 1; 400/800/1.200 user, 120 s mỗi mức; DB mới mỗi lượt; commit `a679587` (bộ đo) trên `feat/multi-branch-m2`. Số là trung bình 2 lượt (hai giá trị trong ngoặc).
+
+| Clinic | Qua Core, 1.200 user | Đi thẳng, 1.200 user | Qua Core, p95 ở 800 user | Đi thẳng, p95 ở 800 user |
+|---|---|---|---|---|
+| 1 | 833 req/s (816, 850) | 871 req/s (878, 864) | 89 ms (100, 78) | 57 ms (53, 61) |
+| 2 | 790 req/s (800, 780) | 849 req/s (864, 834) | 122 ms (129, 115) | 86 ms (58, 113) |
+| 3 | 773 req/s (770, 776) | 847 req/s (836, 857) | 164 ms (156, 171) | 70 ms (78, 61) |
+
+- **Đi thẳng nhỉnh hơn:** trần cao hơn 5–10%, và cao hơn ở cả 6/6 cặp cùng vòng; p95 ở 800 user (chưa bão hòa) thấp hơn khoảng 30–57%. Ở 1.200 user cả hai đều bão hòa, p95 không khác rõ.
+- **Nhân Clinic không thêm thông lượng ở cả hai route** (1 → 3 Clinic: qua Core −7%, đi thẳng −3%). Mỗi Core dùng khoảng 1,1–1,3 core ở mọi cấu hình, mỗi Clinic càng ít khi càng nhiều instance (1 Clinic: ~1,1 core; 3 Clinic: ~0,4).
+- **Nguyên nhân đo được:** số lần Core nhận `/internal` bằng số request của Clinic (tỉ lệ 1,00 ở cả 12 lượt): mỗi request Clinic gọi đồng bộ `POST /internal/directory/authorize` (`services/clinic/src/infrastructure/core/directory.ts`, không cache). Đi thẳng chỉ bỏ phần chuyển tiếp; Core vẫn nằm trên đường đi của mọi request Clinic. Nút nghẽn là lời kiểm quyền đồng bộ trong Core, không phải đường đi của nginx.
+- Lỗi: 0 ở 11/12 lượt; một lượt đi thẳng 3 Clinic có 0,039% (29 × 503 `POST rescue report`, route của Core, back-pressure).
+- Phát hiện phụ: giảm số Clinic làm `clinic-gateway` (DNS 10 s, `max_fails=0`) và cổng gửi tới instance đã xóa, Core trả 502 cho tới khi DNS hết hạn. Sửa trong bộ đo (`a679587`) và cho `install.sh --size` (`82c3ad3`).
+- Giới hạn: một VM, máy tạo tải một tiến trình (CPU 40–54% ở 1.200 user), HTTP loopback, DB mới; lệch giữa hai lượt cùng ô tới 4%. Demo vẫn đi qua Core (mục Quyết định); `clinic-direct` là biến thể đo, không có circuit breaker của gateway phía trước Clinic.
+- Hướng sửa nút nghẽn: Clinic tự kiểm quyền cho request đọc bằng bản sao danh bạ cập nhật qua sự kiện (`directorySync.ts`), đổi thu hồi tức thì lấy thu hồi sau độ trễ sự kiện; request ghi vẫn kiểm với Core. Prototype cache giữ kiểm đồng bộ (`codex/clinic-auth-cache-prototype`, `70d51c0`) an toàn nhưng không giảm số lần gọi, nên không gộp.
+
 ## Rà soát độc lập sau khi triển khai (28/11)
 
 Một agent rà soát (code-reviewer) đọc lại toàn bộ thay đổi; mỗi phát hiện được kiểm chứng trước khi sửa, và mỗi chặng sửa là một commit riêng.
