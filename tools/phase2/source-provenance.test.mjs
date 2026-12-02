@@ -5,7 +5,7 @@ import {mkdirSync,writeFileSync,readFileSync,symlinkSync,unlinkSync,rmSync} from
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
 import {verifyBundle,readProvenance,manifestFile,hashValue,selectedSourceFiles,inScope,forbidden,sha256} from './source-provenance.mjs';
-import {baselineRevisions} from './baseline-revisions.mjs';
+import {baselineRevisions,eolHashes} from './baseline-revisions.mjs';
 import {readOriginalLocalBaseline} from './original-local-baseline.mjs';
 
 const artifacts=resolve('test-results/phase2/source-guards-'+randomUUID());mkdirSync(artifacts,{recursive:true});
@@ -106,4 +106,13 @@ test('a handoff checks itself and can be packaged again without .git; only its r
   const checkout=resolve(artifacts,'checkout-missing'),path=omitted[0].path;
   mkdirSync(resolve(checkout,'phase2-plan/evidence'),{recursive:true});
   assert.throws(()=>baselineRevisions(checkout,[{path,sha256:omitted[0].sha256}]),/ORIGINAL_LOCAL_MISSING/);
+});
+
+// Review 02/12 (CI): a pin taken on a Windows checkout (CRLF) matches the same content on Linux (LF) and back; any other
+// byte change still fails.
+test('baseline hashes ignore only line endings',()=>{
+  const crlf=Buffer.from('a\r\nb\r\n'),lf=Buffer.from('a\nb\n');
+  assert.ok(eolHashes(lf).has(sha256(crlf)));assert.ok(eolHashes(crlf).has(sha256(lf)));
+  assert.equal(eolHashes(Buffer.from('a\nc\n')).has(sha256(crlf)),false);
+  assert.equal(eolHashes(Buffer.from('a\n b\n')).has(sha256(lf)),false);
 });

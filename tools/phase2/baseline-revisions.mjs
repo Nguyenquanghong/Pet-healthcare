@@ -25,10 +25,10 @@ export function baselineRevisions(root,baseline){
       throw new Error('SOURCE_ORIGINAL_LOCAL_MISSING');
     }
     if(r?.removed)throw new Error('SOURCE_ORIGINAL_LOCAL_CHANGED');
-    const actual=sha256(readFileSync(resolve(root,b.path)));
-    if(actual===b.sha256){if(r)throw new Error('SOURCE_STALE_BASELINE_REVISION');return b;}
-    if(!r||actual!==r.currentSha256)throw new Error('SOURCE_ORIGINAL_LOCAL_CHANGED');
-    return {...b,currentSha256:actual,authorizedRevision:r};
+    const actual=eolHashes(readFileSync(resolve(root,b.path)));
+    if(actual.has(b.sha256)){if(r)throw new Error('SOURCE_STALE_BASELINE_REVISION');return b;}
+    if(!r||!actual.has(r.currentSha256))throw new Error('SOURCE_ORIGINAL_LOCAL_CHANGED');
+    return {...b,currentSha256:r.currentSha256,authorizedRevision:r};
   });
 }
 
@@ -37,4 +37,12 @@ export function baselineRevisions(root,baseline){
 export function packagedOmissions(root){
   if(!existsSync(resolve(root,manifestFile)))return new Set();
   return new Set((verifyBundle(root).originalLocalBaseline??[]).filter(b=>b.included===false&&b.currentSha256!==null).map(b=>b.path));
+}
+
+// Review 02/12 (CI): pins were taken from a Windows checkout (core.autocrlf: CRLF) and are read on Linux (LF), so the
+// same content must match whichever line endings git wrote. Only line endings are ignored: any other byte still counts.
+export function eolHashes(bytes){
+  const lf=Buffer.from(bytes.toString('latin1').replace(/\r\n/g,'\n'),'latin1');
+  const crlf=Buffer.from(lf.toString('latin1').replace(/\n/g,'\r\n'),'latin1');
+  return new Set([sha256(bytes),sha256(lf),sha256(crlf)]);
 }
