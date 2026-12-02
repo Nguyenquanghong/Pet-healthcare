@@ -85,3 +85,21 @@ Các checklist kiểm thử T1 đã đạt: Clinic 22/22 và Billing 12/12, 0 sk
 - Dừng bằng `docker compose -f deploy/phase2/compose.test.yml stop --timeout 30` (exit 0), không dùng `down -v`. Cả PostgreSQL, RabbitMQ, Redis và blob đều `Exited (0)`; ba volume test PostgreSQL, RabbitMQ và blob vẫn được giữ lại.
 
 **Kết luận T2:** bằng chứng runtime và các kiểm tra chức năng Notification/outage đều đạt, nhưng checklist tổng thể chưa đạt do UI có 1 FAIL và E2E có 1 FAIL. Cả hai lỗi được ghi nhận rõ ràng, không skip hoặc retry để báo xanh.
+
+## Mục 2 — P8 cross-check (T4) và diễn tập demo (T5)
+
+### T4 — Đối soát P8 / QS-10
+
+- Đối soát báo cáo benchmark VM v2 hiện có tại [phase2-plan/bridge/README-20261028.md](phase2-plan/bridge/README-20261028.md), thay vì giả lập một lượt tải mới. H3 product source là `b02350d` (ancestor của checkout hiện tại `91d8016`); run `bridge-vm-v2-20261111T175835Z`, bundle SHA được report ghi dạng prefix `e03f9803…6268`.
+- Manifest/tải trong báo cáo: 34 members; 100–800 users; 30 giây warmup + 300 giây steady mỗi member; 2 repeats/cấu hình; 3.761.800 requests; 8 vCPU/16 GB VM, ghim 7 vCPU cho server và 1 CPU cho generator. Workload PCN dùng fixture tổng hợp có sẵn, không phát sinh request `/api/auth` login/register; có đọc Clinic/Hotel/Billing nhưng không đo hành trình đăng ký hay checkout invoice.
+- Kết luận QS-10 là **SCREENING / chưa nghiệm thu**, không phải PASS: yêu cầu hiện hành cần ít nhất 3 lượt/cấu hình và 1.000 success/operation/lượt; benchmark chỉ có 2 repeats, không báo đủ p99 từng operation, và 11/34 members có write reconciliation `REVIEW_REQUIRED`. Báo cáo cũng không đo đăng ký hoặc checkout invoice trong tải PCN. `capacity_accepted=false`.
+- Kiểm tra harness: `python -m unittest discover -s benchmarks/phase2/kaggle -p test_benchmark.py -v` exit 0 (**14 tests PASS**). Đây chỉ là unit test cho benchmark tooling, không phải kết quả đo tải mới.
+- Không chạy benchmark Kaggle/native mới: WSL Ubuntu hiện thiếu Node.js, PostgreSQL, RabbitMQ, Redis và Nginx; không cài thêm stack đo dài trong lượt đối soát này. Kết quả historical được giữ đúng provenance và giới hạn, không suy rộng sang năng lực production.
+
+### T5 — Diễn tập trên demo
+
+- Đã rà soát [deploy/vm/README.md](deploy/vm/README.md) và tham chiếu [docs/phase2-architecture/13-demo-10-phut.md](docs/phase2-architecture/13-demo-10-phut.md). Runbook xác định demo chạy trên VM riêng, dữ liệu được seed trên VM và không được seed/reset/xóa volume nếu chưa hỏi người giữ VM.
+- **Chưa chạy hành trình trực tiếp trên demo**: trong workspace/tài liệu không có URL của VM demo hay một tab demo đã đăng nhập. Không tự chọn endpoint hoặc ghi thử vào môi trường có thể đang được trình bày cho người khác. Các E2E local đã chạy ở phần T2 không thay thế bằng chứng T5 trên demo.
+- T5 còn chờ URL demo và quyền truy cập trình duyệt đã đăng nhập (không gửi mật khẩu/secret trong báo cáo). Sau khi nhận được, cần chạy hành trình đăng nhập → thú cưng → đặt lịch → xác nhận → bệnh án → hóa đơn → thông báo → reload và ghi lại kết quả, lỗi cùng thời điểm.
+
+**Kết luận mục 2:** T4 đã được đối soát và QS-10 được cập nhật minh bạch thành SCREENING; T5 chưa hoàn tất vì thiếu địa chỉ/quyền truy cập demo.
