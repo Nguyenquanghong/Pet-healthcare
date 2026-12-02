@@ -1,6 +1,6 @@
 # Kịch bản chất lượng và cách kiểm chứng
 
-Các kịch bản dưới đây mô tả hành vi cần giữ của ứng dụng hiện tại: kích thích, đáp ứng, ngưỡng và nơi kiểm. Yêu cầu nền nằm ở [FR/NFR](../../phase2-plan/06-functional-nonfunctional-requirements.md); các kiểm kiến trúc nằm ở [fitness functions](09-fitness-functions.md). Đây là tiêu chí và bản đồ kiểm chứng, không phải bảng kết quả chạy của checkout hiện tại.
+Các kịch bản dưới đây mô tả hành vi cần giữ của ứng dụng hiện tại: kích thích, đáp ứng, ngưỡng và nơi kiểm. Yêu cầu nền nằm ở [FR/NFR](../../phase2-plan/06-functional-nonfunctional-requirements.md); các kiểm kiến trúc nằm ở [fitness functions](09-fitness-functions.md). Đây là tiêu chí và bản đồ kiểm chứng, không phải bảng kết quả chạy của checkout hiện tại. Ghi chú bằng chứng tiếp nhận có ngày ở cuối tài liệu chỉ nêu phạm vi test đã chạy, không thay đổi ngưỡng nghiệm thu.
 
 Khi kiểm, ghi phiên bản source, cấu hình, môi trường, lệnh, kết quả PASS/FAIL/SKIP và phạm vi vào artifact của lượt chạy. Có test cho một bất biến không đồng nghĩa đã nghiệm thu hiệu năng, năng lực phục vụ hoặc production.
 
@@ -53,6 +53,16 @@ Các lệnh tải chạy qua [VM runbook](../../deploy/vm/README.md) trên proje
 | QS-31 | Truy cập mạng công cộng → token/mật khẩu/ảnh ký qua TLS, trang là secure context | TLS ở gateway, HTTP chuyển hướng; certificate/key trong volume; công cụ renew | [TLS template](../../deploy/vm/frontend-tls.conf.template), [tls-renew.sh](../../deploy/vm/tls-renew.sh), [VM runbook](../../deploy/vm/README.md). Kiểm hostname/chứng chỉ, URL ảnh, isSecureContext và gia hạn thật; cron có mặt chưa chứng minh đã gia hạn. |
 | QS-32 | Tải dồn → thấy request rate, p95, lỗi 5xx/409, CPU, event loop từng instance, outbox/DLQ | Prometheus discovery replica và Grafana | [Observability](10-observability.md), [VM runbook](../../deploy/vm/README.md). Đối chiếu target thực tế với topology và số request của generator; cảnh báo thiếu scrape, không xem số 0 do mất target là khỏe. |
 | QS-33 | Staff/doctor thuộc chi nhánh A đọc/ghi dữ liệu B → bị chặn; admin/owner giữ đúng quyền của mình; capacity, dashboard, invoice và notification giữ branch scope | Branch membership, scope ở Core/Clinic, branchId trong contract và directory | [Medical scope](../../tools/phase2/medical-branch-scope.test.mjs), [dashboard scope](../../tools/phase2/clinic-dashboard-branch.test.mjs), [notification branch](../../tools/phase2/notification-branch.test.mjs), [UI branch tests](../../tools/phase2/ui/staff-branches.spec.ts). `--scenario multi` và `--scenario capacity-race` bổ sung race/đối soát DB; unit/UI không thay thế kiểm DB thật. |
+
+## Bằng chứng tiếp nhận (2026-12-02)
+
+Chi tiết nguồn, lệnh và giới hạn xem trong [báo cáo kiểm chứng độc lập](../../T1-RECEIVER-REPORT.md). Các kết quả dưới đây là bằng chứng theo phạm vi suite, không phải nghiệm thu production.
+
+- **QS-01 / QS-24 (T1):** Clinic 22/22 PASS, 0 SKIP; suite bao phủ tính duy nhất slot và các kiểm tra capacity, hủy/đổi lịch đã nêu trong báo cáo. Không suy rộng thành kiểm tải hoặc xác nhận toàn bộ tiêu chí tải/SQL trực tiếp của QS-24.
+- **QS-03 (T1):** Billing 12/12 PASS, 0 SKIP; proof bao phủ idempotency và race `prepare–undo` / `commit–abort`, giữ tối đa một invoice/reservation theo báo cáo.
+- **QS-04 / QS-15 (T2):** Notification runtime 16/16 PASS, 0 SKIP; proof replay/read/delete đạt. E2E resilience test về outage Notification, giữ session và không chặn Clinic writes cũng PASS. Tuy nhiên UI tổng thể 55/56 và E2E 17/18, mỗi suite còn một FAIL được ghi trong báo cáo; do đó không kết luận QS-15 đã nghiệm thu toàn phần.
+- **QS-10 (T4):** Trạng thái vẫn **SCREENING / chưa nghiệm thu** theo ghi chú chi tiết trong hàng QS-10 phía trên.
+- **QS-30:** Vẫn **PARTIAL**. Lượt này chọn đồng bộ tài liệu thay vì chạy restore drill; chưa có bằng chứng mới cho grants `core_app`, phục vụ lại bucket ảnh và khởi động lại toàn stack sau restore.
 
 ## Giới hạn kiến trúc ảnh hưởng cách đọc kết quả
 

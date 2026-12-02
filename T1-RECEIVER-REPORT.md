@@ -105,3 +105,9 @@ Các checklist kiểm thử T1 đã đạt: Clinic 22/22 và Billing 12/12, 0 sk
 - **Kết quả T5: PASS — 1 hành trình, 0 FAIL, 0 SKIP.** Không đưa mật khẩu/token/secret vào báo cáo; URL chỉ dùng trên máy này.
 
 **Kết luận mục 2:** T4 đã được đối soát và QS-10 được cập nhật minh bạch thành SCREENING (chưa nghiệm thu); T5 diễn tập UI local đạt PASS.
+
+## Mục 3 — Đồng bộ bằng chứng với QS
+
+- Ngày 2026-12-02, đồng bộ ghi chú phạm vi T1/T2/T4 tại [docs/phase2-architecture/08-quality-scenarios.md](docs/phase2-architecture/08-quality-scenarios.md), trên branch `ops/receiver-t1-t2-20261202`, checkout `82b9ef6`. T1 Clinic 22/22 và Billing 12/12; T2 Notification runtime 16/16, nhưng UI 55/56 và E2E 17/18 nên không tuyên bố nghiệm thu toàn phần QS-15. QS-10 giữ nguyên SCREENING.
+- **QS-30 vẫn PARTIAL:** lượt này chọn phương án đồng bộ tài liệu thay vì chạy restore drill. Chưa kiểm chứng mới grants `core_app`, bucket ảnh được phục vụ lại và khởi động lại toàn stack sau restore; không nâng trạng thái QS-30.
+- Kiểm tra liên kết tài liệu sau cập nhật: `node --test tools/phase2/check-document-links.test.mjs`, exit 0 (**14 PASS, 0 FAIL, 0 SKIP**).
