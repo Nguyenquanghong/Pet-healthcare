@@ -15,7 +15,9 @@ export type PaymentResult = {
 };
 export type IpnReply = { RspCode: string; Message: string };
 export interface PaymentGateway {
+  // Availability for starting new payments; disabling it must not strand existing attempts.
   enabled(): boolean;
+  canSettle(): boolean;
   url(attempt: PaymentAttemptValue, ip: string): string;
   verify(query: Record<string, unknown>): PaymentResult | null;
   query(attempt: PaymentAttemptValue, ip: string): Promise<PaymentResult | null>;

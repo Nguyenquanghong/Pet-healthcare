@@ -1,5 +1,9 @@
 # Chạy thử VNPay Sandbox
 
+`VNPAY_ENABLED=false` chỉ ngừng tạo thanh toán mới. IPN, xác minh Return URL và đối soát giao dịch đã mở vẫn hoạt động khi `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` còn hợp lệ; không cần Return URL để đối soát. Cờ này không phải công tắc thu hồi khóa khi lộ khóa ký: trường hợp đó cần xử lý khóa với VNPay.
+
+Kết quả thành công mới được ghi vào lịch sử thanh toán trong cùng transaction với hóa đơn, attempt và outbox. Nguồn được nhận diện bằng `actorId=system:vnpay`, `actorName=VNPay`, `actorRole=system`; `reference` là mã giao dịch VNPay. `createdAt` là thời điểm hệ thống ghi nhận kết quả, không phải giờ ngân hàng thu tiền. IPN/đối soát lặp không thêm lịch sử; giao dịch thành công đã xử lý trước bản sửa này không được tự backfill.
+
 VNPay tắt mặc định với `VNPAY_ENABLED=false`. Chỉ bật khi có TmnCode/HashSecret của merchant Sandbox; chuyển khoản thủ công và thanh toán tại cửa hàng vẫn có thể dùng riêng.
 
 Hướng dẫn cho ứng dụng hiện tại: tiền VND, hóa đơn sau khi hoàn tất dịch vụ. Sandbox không thu tiền thật. Không nhập tài khoản ngân hàng bất kỳ để thay thế mã merchant/khóa ký.

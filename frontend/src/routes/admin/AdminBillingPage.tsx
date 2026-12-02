@@ -38,7 +38,7 @@ const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
 };
 
 type PaymentEvent = { id: string; action: string; fromStatus: string; toStatus: string;
-  actorName: string; actorRole: string; reason: string | null; reference: string | null; createdAt: string };
+  actorId: string; actorName: string; actorRole: string; reason: string | null; reference: string | null; createdAt: string };
 
 export function AdminBillingPage() {
   const canCollect = useSession().can("billing.manage");
@@ -484,7 +484,7 @@ export function AdminBillingPage() {
                 <ol className="mt-2 space-y-2">{paymentEvents.map(event => <li key={event.id} className="border-t pt-2 text-sm">
                   <strong>{event.action === "payment_confirmed" ? "Đã xác nhận thu tiền" : event.action === "transfer_reported" ? "Khách báo đã chuyển khoản" : "Nhân viên yêu cầu kiểm tra lại"}</strong>
                   <p>{event.actorName} ({event.actorRole}) · {formatDateTime(event.createdAt)}</p>
-                  {event.reference && <p>Mã khách báo: {event.reference}</p>}
+                  {event.reference && <p>{event.actorId === "system:vnpay" ? "Mã giao dịch VNPay" : "Mã khách báo"}: {event.reference}</p>}
                   {event.reason && <p>Lý do: {event.reason}</p>}
                 </li>)}</ol>
               </section>
