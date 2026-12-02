@@ -26,7 +26,7 @@ export class PaymentsService {
     return { verified: this.gateway.verify(query) !== null };
   }
   async reconcile(actor: Actor, invoiceId: string, ip: string) {
-    if (!this.gateway.enabled()) throw new BusinessError(409, 'VNPay Sandbox chưa được cấu hình.');
+    if (!this.gateway.canSettle()) throw new BusinessError(409, 'VNPay Sandbox chưa được cấu hình.');
     const attempt = await this.repository.latest(
       invoiceId,
       actor.role === 'owner' ? actor.sub : undefined,

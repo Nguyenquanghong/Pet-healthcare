@@ -90,6 +90,21 @@ export class PrismaPaymentRepository implements PaymentRepository {
             where: { id: invoice.id },
             data: { paymentStatus: 'paid', paymentChannel: 'online', paymentMethod: 'vnpay', paidAt: new Date() },
           });
+          // This is the system's receipt time, not the bank's vnp_PayDate.
+          // The invoice lock and terminal-attempt check above make IPN/querydr retries idempotent.
+          await tx.paymentEvent.create({
+            data: {
+              invoiceId: invoice.id,
+              action: 'payment_confirmed',
+              fromStatus: invoice.paymentStatus,
+              toStatus: 'paid',
+              actorId: 'system:vnpay',
+              actorName: 'VNPay',
+              actorRole: 'system',
+              reference: result.transactionNo,
+              reason: 'VNPay: thời điểm hệ thống ghi nhận kết quả, không phải thời điểm ngân hàng thu tiền.',
+            },
+          });
           await writeNotification(tx, {
             recipientOwnerId: invoice.ownerId,
             recipientRole: 'owner',
