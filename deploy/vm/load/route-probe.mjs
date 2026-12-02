@@ -1,4 +1,5 @@
-// Correctness of the clinic-direct route before it is measured (run.sh --route clinic-direct --probe), load project only:
+// Correctness of the clinic-direct route before it is measured, load project only. run.sh --route clinic-direct runs it
+// before any load or scenario; by hand, from a container on the pet-load network:
 //   node route-probe.mjs http://frontend:8080 http://api:5000
 // The same requests through the gateway (Clinic's prefixes straight to Clinic) and through Core (its serviceProxy, the
 // demo's path), from inside the pet-load network. Each row prints both statuses; a check fails when the routes answer

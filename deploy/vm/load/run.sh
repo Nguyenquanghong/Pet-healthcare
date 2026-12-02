@@ -153,7 +153,9 @@ if [ -n "$CLINIC_N" ]; then
   # it still sent requests to the removed instance, and Core answered 502 (fixture, 02/12/2026). Restarted, it resolves
   # the instances that exist now. The gateway (frontend) is restarted after it for the same reason: it caches
   # clinic-gateway's address (clinic-direct route) and answered 502 until its own 10 s ran out (route probe, 02/12).
-  { compose restart clinic-gateway && compose up -d --wait clinic-gateway && compose restart frontend       && compose up -d --wait frontend; } >> "$OUT/install.log" 2>&1     || fail "clinic-gateway or the gateway did not come back after scaling; see $OUT/install.log"
+  { compose restart clinic-gateway && compose up -d --wait clinic-gateway \
+      && compose restart frontend && compose up -d --wait frontend; } >> "$OUT/install.log" 2>&1 \
+    || fail "clinic-gateway or the gateway did not come back after scaling; see $OUT/install.log"
 fi
 docker update --cpuset-cpus "$SERVER_CPUS" $(docker ps -q --filter label=com.docker.compose.project=pet-load) >/dev/null
 if [ "$ARCH" = legacy ]; then
@@ -161,6 +163,18 @@ if [ "$ARCH" = legacy ]; then
   # they cannot be in the path (a request that still reached Clinic would fail) nor use CPU.
   echo "== legacy: Core serves the clinical routes; stopping the Clinic containers (and core-billing, which calls Clinic)"
   compose stop core-billing clinic-gateway clinic-api clinic-worker clinic-postgres >/dev/null
+fi
+
+# Before any load and any scenario: on --route clinic-direct, the same requests through the gateway (Clinic direct) and
+# through Core, from inside the network (Core is not published). A wrong answer on the new route stops the run: nothing
+# is measured on a broken path.
+if [ "$ROUTE" = clinic-direct ]; then
+  echo "== route probe (gateway vs Core)"
+  docker run --rm --network "${PROJECT}_default" --cpuset-cpus "$GEN_CPUS" \
+    --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" \
+    node:24-bookworm-slim node /load/route-probe.mjs http://frontend:8080 "http://api:$(env_get PORT | grep . || echo 5000)" \
+    > "$OUT/route-probe.txt" 2>&1 || { cat "$OUT/route-probe.txt"; fail "route probe failed; see $OUT/route-probe.txt"; }
+  tail -n 1 "$OUT/route-probe.txt"
 fi
 
 # Scenario knobs set in the caller's environment (TET_*, VAX_*) reach the generator container.
@@ -509,13 +523,6 @@ v(k["branch_mismatch"]==0 and k["missing_id"]==0, "every 201 echoed its branch a
 fi
 
 ensure_branches "$LOAD_BRANCHES"
-if [ "$ROUTE" = clinic-direct ]; then
-  # Before any load: the same requests through the gateway (Clinic direct) and through Core, from inside the network
-  # (Core is not published). A wrong answer on the new route stops the run: nothing is measured on a broken path.
-  echo "== route probe (gateway vs Core)"
-  docker run --rm --network "${PROJECT}_default" --cpuset-cpus "$GEN_CPUS"     --mount "type=bind,source=$LOAD_DIR,target=/load,readonly"     node:24-bookworm-slim node /load/route-probe.mjs http://frontend:8080 "http://api:$(env_get PORT | grep . || echo 5000)"     > "$OUT/route-probe.txt" 2>&1 || { cat "$OUT/route-probe.txt"; fail "route probe failed; see $OUT/route-probe.txt"; }
-  tail -n 1 "$OUT/route-probe.txt"
-fi
 echo "== fixture: $USERS owners through the API"
 docker run --rm --network host --cpuset-cpus "$GEN_CPUS" \
   --mount "type=bind,source=$LOAD_DIR,target=/load,readonly" --mount "type=bind,source=$OUT,target=/out" \
