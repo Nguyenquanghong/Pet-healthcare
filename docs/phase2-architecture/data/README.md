@@ -1,13 +1,13 @@
 # Dữ liệu để vẽ biểu đồ bảo vệ
 
-Các CSV chép số đã công bố trong [ADR-P16](../../../phase2-plan/architecture-work/adr-p16-vm-deployment-and-scale-out.md), đối chiếu snapshot `d6214d2`. Đây là bản xuất tài liệu, không phải phép đo mới hoặc chứng nhận công suất của checkout hiện tại. Số trong ngoặc của ADR được giữ ở cột `*_round_1`, `*_round_2`; số trung bình được chép đúng như ADR công bố, kể cả `597`, `867` và `847`, không tính lại từ các số từng lượt đã làm tròn.
+Các CSV chép số đã công bố trong [ADR-P16](../../../phase2-plan/architecture-work/adr-p16-vm-deployment-and-scale-out.md), đối chiếu snapshot `d6214d2` (riêng đa chi nhánh A/B/C: ADR-P16 trên nhánh `docs/bao-ve-0812`). Đây là bản xuất tài liệu, không phải phép đo mới hoặc chứng nhận công suất của checkout hiện tại. Số trong ngoặc của ADR được giữ ở cột `*_round_1`, `*_round_2`; số trung bình được chép đúng như ADR công bố, kể cả `597`, `867` và `847`, không tính lại từ các số từng lượt đã làm tròn.
 
 | File | Hàng kết quả | Phạm vi nguồn |
 | --- | ---: | --- |
 | [core-hop-ab.csv](core-hop-ab.csv) | 12 `DATA` | ADR-P16, mục A/B chặng Core, 02/12: route × 1/2/3 Clinic; tách hai mức tải |
 | [clinic-local-read.csv](clinic-local-read.csv) | 6 `DATA` | ADR-P16, mục Clinic tự kiểm quyền đọc, 02/12: tắt/2 s/10 s × 1/3 Clinic |
 | [seasonal-small-peak.csv](seasonal-small-peak.csv) | 10 `DATA` | Bốn hàng bảng Bằng chứng; small bổ sung từ VM README §12; năm mức tải showcase 01/12 là nhóm riêng |
-| [multi-branch-abc.csv](multi-branch-abc.csv) | 3 `MISSING`, không có `DATA` | A chưa có định nghĩa xác minh được; B/C có tên protocol nhưng không có kết quả đo công bố |
+| [multi-branch-abc.csv](multi-branch-abc.csv) | 78 `DATA` (dạng dài) | ADR-P16, mục Hiệu quả của đa chi nhánh A/B/C (01/12): 10 lượt A, 3 lượt B, 4 lượt C |
 
 ## Đọc CSV và lọc hàng
 
@@ -51,6 +51,6 @@ Giữ `user_count`, `study_id` và các chiều cấu hình khi nhóm hoặc v�
 
 **Seasonal:** `study_id` tách bảng bằng chứng lịch sử, small bổ sung và showcase 01/12. Small có 400 user, 392 req/s, p95 50 ms từ [VM README §12](../../../deploy/vm/README.md); `error_pct=0` lấy từ tiêu đề bảng “Số đo (VM FPT, pet-load, 0 lỗi)” ở L155 áp dụng cho hàng small L157, không suy từ Tết 9/9 hoặc tiêm dại 8/8. Phép đo small ghim stack vào 4 CPU trên host 8 vCPU; VM 4 vCPU/8 GB thật và peak 16 vCPU chưa đo. Không coi small/peak hoặc các hàng 28/11 là A/B giữ nguyên tài nguyên. Showcase 01/12 chỉ có một lượt, riêng ở 2.000 user báo 0,31% 503; “0 lỗi tới 2.000 user” của lượt 28/11 thuộc 2 Core + 1 Clinic, không thuộc mọi hàng peak.
 
-**Đa chi nhánh A/B/C:** không có bảng số đo A/B/C trong ADR-P16, VM README §12, README kiến trúc, tài liệu 12 hoặc nguồn phase2-plan đã đối chiếu. [Protocol B](../../../deploy/vm/load/branch-hotspot.mjs) L3 mô tả dồn tải tại `main`, quan sát ảnh hưởng nền tại `cn2`; [protocol C](../../../deploy/vm/load/branch-spillover.mjs) L3 mô tả khách bị `main` từ chối thử đặt lại ở `cn2`. [run.sh](../../../deploy/vm/load/run.sh) L311 đối chiếu B/C với hai script. Tài liệu prereg được code nhắc tới, *multi-branch-effect-prereg-20261202.md* (phase2-plan), không có trong tracked snapshot. A vẫn chưa có định nghĩa xác minh được. Không gán A/B/C thành 1/2/3 chi nhánh, không lấy mặc định script hoặc sức chứa 38 làm kết quả đo. Chưa có môi trường đo thực thi A/B/C được xác minh; giới hạn một VM/HTTP loopback/DB mới của các study khác không chứng minh A/B/C đã được chạy như vậy.
+**Đa chi nhánh A/B/C:** nguồn là mục "Hiệu quả của đa chi nhánh: A, B, C (01/12)" trong ADR-P16, chép từ nhật ký chốt trước của lượt đo. File ở dạng dài: mỗi hàng một chỉ số của một lượt (`metric`, `value`, `unit`), lọc theo `case_id`. A: `factor=branch_count` (1 hoặc 4), chỉ số chính `wave1_p99`; vẽ 5 điểm mỗi mức, không vẽ trung bình. B: `factor=cn2_operation`, cặp `p95_before`/`p95_during` cho từng thao tác của `cn2`. C: `factor=owners` (60 hoặc 300), số nhận ở `main`, số bị từ chối, số `cn2` nhận và thời gian tới khi có lịch. Kết quả B là "không bị kéo chậm ở mức tải này nhờ còn dư", không phải cô lập tài nguyên theo chi nhánh; C kiểm luồng chuyển chi nhánh do client làm, giao diện chưa tự gợi ý.
 
 Các số chỉ có giá trị với nguồn, workload, tài nguyên và mức tải đã nêu. Không trộn bridge/Kaggle, phép đo replica Clinic, test correctness đa chi nhánh hoặc cấu hình protocol để tạo kết quả còn thiếu.

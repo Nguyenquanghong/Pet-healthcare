@@ -113,7 +113,9 @@ Nguồn quy trình/cơ chế: [VM README mục 12–12.1](../../deploy/vm/README
 
 ## 12. Sau fix resize có được hứa không mất request không?
 
-Không. Lượt VM ở câu 11 đã có lỗi ở cả hai chiều đổi replica; hiện phải bố trí **cửa sổ bảo trì**, không hứa zero-loss. Frontend chỉ có một instance, restart có gián đoạn; Compose có thể recreate API, cắt kết nối đang xử lý, và Core có thể còn chờ breaker phục hồi. Health gate chỉ chứng minh điều kiện health của container.
+Không. Lượt VM ở câu 11 đã có lỗi ở cả hai chiều đổi replica; hiện phải bố trí **cửa sổ bảo trì**, không hứa zero-loss.
+
+Nhóm đã thử một bản "rút khỏi proxy trước rồi mới dừng" (`876d8c2`, chưa gộp). Trên `pet-load`, 3 vòng `peak → small → peak` cho 0 lỗi trên 4.422 request GET probe, ở tải nhẹ. Bản này không được gộp vì hai lý do. Thứ nhất, quy trình bảo trì của nó tự chặn resize: build lại ra image ID mới mà container không được tạo lại. Thứ hai, nó đặt một hop nginx thường trực lên chặng `authorize` đồng bộ, đúng chặng đang là nút nghẽn. Đổi một thao tác vài lần mỗi năm lấy chi phí trên mọi request Clinic là không đáng ở quy mô này. Chi tiết và giới hạn nằm ở [ADR-P16, mục co giãn không gián đoạn](../../phase2-plan/architecture-work/adr-p16-vm-deployment-and-scale-out.md). Frontend chỉ có một instance, restart có gián đoạn; Compose có thể recreate API, cắt kết nối đang xử lý, và Core có thể còn chờ breaker phục hồi. Health gate chỉ chứng minh điều kiện health của container.
 
 Runbook mục 12.1 yêu cầu GET có xác thực mỗi giây, xác nhận 200 trước khi đổi, theo dõi `peak → small → peak`, giữ ít nhất 30 giây sau mỗi lần ready và lưu **mọi** lỗi/status. Nếu tất cả mẫu 200 chỉ được nói “không quan sát thấy GET lỗi trong cửa sổ đó”, kèm số mẫu/thời gian. GET không chứng minh không mất/nhân đôi nghiệp vụ ghi; cần đối soát API–DB và retry cùng idempotency key. Mock local kiểm orchestration, không thay số đo request thực qua ingress.
 

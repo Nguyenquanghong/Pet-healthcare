@@ -52,6 +52,8 @@ Các thao tác phát sự kiện dùng outbox cùng transaction nghiệp vụ, s
 
 Khi demo, nhóm sẽ dùng một role chỉ được phân chi nhánh thứ hai, so với admin ở cửa sổ khác. Chọn ‘Tất cả chi nhánh’ không được mở rộng scope của tài khoản đó. Hộp thư quản trị cũng phải được lọc; Core ký phạm vi hiện hành gửi cho Notification, thay vì tin header scope do trình duyệt tự đặt.
 
+Dùng chung hạ tầng là một đánh đổi có đo. Cùng 2.000 khách đặt dồn, dàn ra bốn chi nhánh thì độ trễ p99 giảm từ trung vị 131 xuống 63 mili giây, kiểm định một phía p xấp xỉ 0,008. Nhiều khả năng vì tranh chấp khóa trải ra nhiều dòng slot hơn, nhưng nguyên nhân này chưa đo trực tiếp. Khi dồn riêng một chi nhánh, chi nhánh kia vẫn đạt tiêu chí, nhưng đó là nhờ máy còn dư ở mức tải này. Hệ thống không cô lập tài nguyên theo chi nhánh, nên vượt trần chung thì mọi chi nhánh cùng chậm.
+
 Nhóm cũng phân biệt dữ liệu mẫu với dữ liệu đã chuẩn bị cho buổi này. Seed chuẩn có hai chi nhánh nhưng giao dịch lịch/lưu trú mặc định ở main và không tạo staff. Vì vậy các lịch, hóa đơn, thông báo ở chi nhánh thứ hai và phân công tài khoản demo phải được chuẩn bị, kiểm trước qua UI. Nhóm không lấy sự có mặt của dropdown làm bằng chứng đã có dữ liệu đa chi nhánh.”
 
 ### 03:20–04:20 — Những ADR chính và chi phí chấp nhận
@@ -84,11 +86,11 @@ Probe trên broker và database thật ghi nhận phiên đọc cũ bị từ ch
 
 Về vận hành theo mùa, small là một Core và một Clinic; peak là hai và hai. Tăng số replica khác với đổi CPU/RAM của máy cloud. Số small ghim bốn CPU trên VM lớn cũng không thay cho phép đo trên VM bốn vCPU thật.
 
-Nhóm giữ nguyên cả kết quả không đẹp. Lượt VM trên bản 82c3ad3 khi peak xuống small có 18 request lỗi trong khoảng hai mươi giây, gồm ba timeout quá năm giây, mười bốn response 502 và một lần từ chối kết nối. Chiều small lên peak có một lần từ chối kết nối. Vì thế thao tác này cần cửa sổ bảo trì; không được lấy health xanh hay một mock local để hứa không mất request. Nhóm không thực hiện resize, seed hoặc benchmark trong buổi demo.”
+Nhóm giữ nguyên cả kết quả không đẹp. Lượt VM trên bản 82c3ad3 khi peak xuống small có 18 request lỗi trong khoảng hai mươi giây, gồm ba timeout quá năm giây, mười bốn response 502 và một lần từ chối kết nối. Chiều small lên peak có một lần từ chối kết nối. Vì thế thao tác này cần cửa sổ bảo trì; không được lấy health xanh hay một mock local để hứa không mất request. Nhóm đã thử một bản rút replica khỏi proxy trước rồi mới dừng: 0 lỗi trên 4.422 request thử ở tải nhẹ. Nhưng bản đó thêm một hop proxy thường trực vào chặng kiểm quyền Clinic gọi Core, đúng chặng đang nghẽn. Đổi một thao tác làm vài lần mỗi năm lấy chi phí trên mọi request là không đáng, nên nhóm giữ giờ bảo trì. Nhóm không thực hiện resize, seed hoặc benchmark trong buổi demo.”
 
 ### 08:45–10:00 — Giới hạn, K3s roadmap và chuyển sang demo riêng
 
-“Kết luận của nhóm gồm ba mức. Thứ nhất là cơ chế kiểm được trong source: quyền và scope ở backend, ràng buộc cạnh tranh trong database, outbox/inbox và idempotency. Thứ hai là các phép thử đã chạy với cấu hình cụ thể: hai bộ A/B ngày 02/12, phép đo thu hồi và lượt resize có lỗi. Thứ ba là các việc chưa có bằng chứng: đa node, Clinic trên máy riêng, năng lực dữ liệu lớn và co giãn không gián đoạn.
+“Kết luận của nhóm gồm ba mức. Thứ nhất là cơ chế kiểm được trong source: quyền và scope ở backend, ràng buộc cạnh tranh trong database, outbox/inbox và idempotency. Thứ hai là các phép thử đã chạy với cấu hình cụ thể: hai bộ A/B ngày 02/12, phép đo thu hồi và lượt resize có lỗi. Thứ ba là các việc chưa có bằng chứng: đa node, Clinic trên máy riêng, năng lực dữ liệu lớn, và co giãn không gián đoạn khi có tải ghi thật.
 
 Một VM vẫn là điểm lỗi chung dù có nhiều replica. Backup hoặc một lần restore database nhanh chưa phải RTO toàn hệ thống. Nếu yêu cầu thực tế là scale-down không gián đoạn, tự động quản lý membership hoặc HA nhiều máy, đó là lý do để cân nhắc Kubernetes/K3s. Tuy nhiên vẫn cần readiness, drain, đường cân bằng và phương án cho database/broker; cài Kubernetes không tự tạo zero-loss.
 
