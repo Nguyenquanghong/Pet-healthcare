@@ -18,6 +18,7 @@ Bộ tài liệu mô tả ứng dụng trong source hiện tại: Core, Clinic &
 | [12 — Pattern và đánh đổi](12-patterns-and-tradeoffs.md) | Cơ chế đang dùng, chi phí và lý do giữ |
 | [14 — Hỏi đáp bảo vệ](14-bao-ve-hoi-dap.md) | 21 câu phản biện, số đo có phạm vi và giới hạn kết luận |
 | [15 — Kịch bản bảo vệ](15-kich-ban-bao-ve.md) | Bài nói 10 phút, trình tự demo, chuẩn bị và phương án dự phòng |
+| [16 — Pattern trong mã nguồn](16-pattern-trong-ma-nguon.md) | 21 pattern kiến trúc với file:dòng, ký hiệu và giới hạn của từng pattern |
 | [Dữ liệu biểu đồ](data/README.md) | CSV từ số đo đã ghi trong repo, nguồn và giới hạn của từng phép đo |
 
 [Hướng dẫn chạy](../../HUONG_DAN_CHAY.md), [runbook từng miền](../../deploy/phase2/README.md), [VM](../../deploy/vm/README.md), [contract/invariant](../../phase2-plan/02-contracts-and-consistency.md) và [yêu cầu FR/NFR](../../phase2-plan/06-functional-nonfunctional-requirements.md) là các tham chiếu vận hành liên quan.
