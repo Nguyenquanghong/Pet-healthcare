@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import test from 'node:test';
-import { selectedSourceFiles } from './source-provenance.mjs';
+import { bundleFiles } from './source-provenance.mjs';
 
 // Review 02/12 (package links): every relative link in a packaged Markdown document must reach a file or folder that is
 // itself in the handoff package, so a receiver never opens a dead link.
 test('every relative link of a packaged document stays inside the package', () => {
-  const files = selectedSourceFiles(process.cwd());
+  // bundleFiles: the verified manifest in an extracted handoff (no .git there), else the selection from the checkout.
+  const files = bundleFiles(process.cwd());
   const inPackage = new Set(files);
   for (const file of files) {
     const parts = file.split('/');

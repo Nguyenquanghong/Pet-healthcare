@@ -89,3 +89,21 @@ test('a junction or directory symlink accepts the same Git root and still reject
   const nested=resolve(alias,'nested');mkdirSync(nested);writeFileSync(resolve(nested,'package.json'),bytes);
   assert.throws(()=>selectedSourceFiles(nested),/GIT_ROOT_OR_MANIFEST_REQUIRED/);
 });
+
+// Review 02/12 (round 2): an extracted handoff has no .git and leaves some original files out on purpose; its own checks
+// and a new package made from it must still work, while a missing file the package was meant to carry still fails.
+test('a handoff checks itself and can be packaged again without .git; only its recorded omissions may be absent',async()=>{
+  const {stageSource}=await import('./stage-source.mjs');
+  const first=resolve(artifacts,'handoff-1'),second=resolve(artifacts,'handoff-2');
+  const manifest=stageSource(resolve('.'),first,'guard-1');
+  const omitted=manifest.originalLocalBaseline.filter(b=>!b.included&&b.currentSha256!==null);
+  assert.ok(omitted.length>0,'the fixture needs an original file left out of the package');
+  const inside=baselineRevisions(first,readOriginalLocalBaseline(first));
+  assert.deepEqual(inside.filter(b=>b.included===false&&b.currentSha256!==null).map(b=>b.path).sort(),omitted.map(b=>b.path).sort());
+  execFileSync(process.execPath,['tools/phase2/verify-local.mjs'],{cwd:first,stdio:'pipe'});
+  assert.equal(stageSource(first,second,'guard-2').files.length,manifest.files.length);
+  // Outside a handoff the same absence is a loss, not an omission.
+  const checkout=resolve(artifacts,'checkout-missing'),path=omitted[0].path;
+  mkdirSync(resolve(checkout,'phase2-plan/evidence'),{recursive:true});
+  assert.throws(()=>baselineRevisions(checkout,[{path,sha256:omitted[0].sha256}]),/ORIGINAL_LOCAL_MISSING/);
+});
