@@ -154,10 +154,16 @@ RESTACK=
 if [ "$(env_get CLINIC_LOCAL_READ_AUTH | grep . || echo 0)" != "$LOCAL_READ_AUTH" ]; then
   env_set CLINIC_LOCAL_READ_AUTH "$LOCAL_READ_AUTH"; RESTACK=1
 fi
+# How long a replica record stays usable without a new confirmation (ADR-P18: 2000 ms default, 100-10000).
+LOCAL_READ_MAX_AGE_MS=${LOCAL_READ_MAX_AGE_MS:-2000}
+[[ "$LOCAL_READ_MAX_AGE_MS" =~ ^[0-9]+$ ]] || fail "LOCAL_READ_MAX_AGE_MS in ms"
+if [ "$(env_get CLINIC_LOCAL_READ_MAX_AGE_MS | grep . || echo 2000)" != "$LOCAL_READ_MAX_AGE_MS" ]; then
+  env_set CLINIC_LOCAL_READ_MAX_AGE_MS "$LOCAL_READ_MAX_AGE_MS"; RESTACK=1
+fi
 [ -n "$CLINIC_N" ] && { env_set CLINIC_API_REPLICAS "$CLINIC_N"; RESTACK=1; }
 if [ -n "$RESTACK" ]; then
   # Only the Clinic instances and the flag change; Core keeps the count of --size. --wait: every instance healthy first.
-  echo "== $(env_get CLINIC_API_REPLICAS) Clinic instance(s), $(env_get CORE_API_REPLICAS) Core, local read auth $LOCAL_READ_AUTH"
+  echo "== $(env_get CLINIC_API_REPLICAS) Clinic instance(s), $(env_get CORE_API_REPLICAS) Core, local read auth $LOCAL_READ_AUTH (max age $LOCAL_READ_MAX_AGE_MS ms)"
   compose up -d --wait --wait-timeout 300 >> "$OUT/install.log" 2>&1 || fail "the stack did not settle after the change; see $OUT/install.log"
   # clinic-gateway re-reads Docker's DNS only every 10 s and never marks an instance down (max_fails=0): after a scale-in
   # it still sent requests to the removed instance, and Core answered 502 (fixture, 02/12/2026). Restarted, it resolves
@@ -547,7 +553,7 @@ docker image inspect pet-load-locust:2.44.4 >/dev/null 2>&1 || {
 cat > "$OUT/manifest.json" <<EOF
 {"stages":[$STAGES],"stage_seconds":$STAGE_SECONDS,"spawn_rate":$SPAWN_RATE,"users":$USERS,"branches":$LOAD_BRANCHES,
  "arch":"$ARCH","fault":"$FAULT","fault_at":$FAULT_AT,"fault_seconds":$FAULT_SECONDS,"user_groups":$([ "$FAULT" = none ] && echo false || echo true),
- "size":"$SIZE","route":"$ROUTE","local_read_auth":$LOCAL_READ_AUTH,"core_replicas":$(env_get CORE_API_REPLICAS),"clinic_replicas":$(env_get CLINIC_API_REPLICAS),"generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
+ "size":"$SIZE","route":"$ROUTE","local_read_auth":$LOCAL_READ_AUTH,"local_read_max_age_ms":$LOCAL_READ_MAX_AGE_MS,"core_replicas":$(env_get CORE_API_REPLICAS),"clinic_replicas":$(env_get CLINIC_API_REPLICAS),"generator_cpus":"$GEN_CPUS","generator_processes":$GEN_PROCS,"server_cpus":"$SERVER_CPUS","nproc":$NCPU,
  "mem_mib":$(free -m | awk '/^Mem:/{print $2}'),"docker":"$(docker version --format '{{.Server.Version}}')",
  "bundle_sha256":"$(sha256sum ~/pet-demo.tar.gz 2>/dev/null | cut -d' ' -f1 || true)",
  "workload":"PCN mix with bridge booking grid (deploy/vm/load/locustfile.py)","limits":"per-IP and per-QR limits raised (docker-compose.load.yml); per-account limits default"}
