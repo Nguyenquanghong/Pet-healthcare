@@ -57,3 +57,31 @@ Các bằng chứng chính trong suite:
 ## Kết luận
 
 Các checklist kiểm thử T1 đã đạt: Clinic 22/22 và Billing 12/12, 0 skip. Các lỗi môi trường ban đầu và bất thường khi dừng stack được ghi rõ ở trên; không có thay đổi code/schema/migration/package lock trong lượt này.
+
+## T2 — Kiểm chứng Notification / UI (Replay & Outage)
+
+### Kết quả chạy
+
+| Lệnh | Exit | PASS | FAIL | SKIP | Ghi chú |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `npm run phase2:test:notification-runtime` | 0 | **16** | 0 | 0 | Các proof runtime đều đạt. |
+| `npm run phase2:test:notification-ui` | 1 | **55** | **1** | 0 | Bộ lệnh hiện chạy 56 test, không phải 9 như checklist cũ. Test fail: `activity.spec.ts:29`, mong alert “Chưa cập nhật được” nhưng alert không xuất hiện. Không chạy lại để che lỗi. |
+| `npm run phase2:test:e2e` | 1 | **17** | **1** | 0 | 18 test chạy trong 5.6 phút. Test fail: `journeys.spec.ts:79`, “P5 request evidence for the same real dashboard and appointments flows”. |
+
+### Đối chiếu checklist T2
+
+1. [x] Notification runtime: 16/16 PASS, 0 SKIP.
+2. [ ] Notification UI: **55/56 PASS**, có 1 FAIL ở activity dashboard; không thể xác nhận yêu cầu 9/9 theo checklist.
+3. [ ] E2E: **17/18 PASS**, có 1 FAIL; không thể xác nhận yêu cầu 18/18 theo checklist.
+4. [x] Các kiểm tra chức năng Notification liên quan đều có bằng chứng đạt trong runtime/E2E:
+   - Runtime proof bao phủ retry/replay sau read/delete và không hồi sinh hoặc nhân đôi thông báo.
+   - E2E resilience test “real Notification API outage preserves session, unknown unread and Clinic writes” PASS (test #10, 20.1 giây): outage không làm logout, không xóa trạng thái unread chưa biết và không chặn Clinic writes.
+   - Runtime test kiểm tra không lộ raw ORM payload; log quan sát được chỉ chứa metadata sự kiện như service, event/correlation ID, event type, status và latency, không có payload/secret.
+
+### Chẩn đoán lỗi và dừng stack
+
+- E2E test #9 thất bại tại assertion kiểm tra mọi request kết thúc với HTTP 200 hoặc là session request `/api/auth/me` bị hủy hợp lệ. Bằng chứng `test-results/phase2/p5-network-after.json` ghi nhận một `GET /api/dashboard/core` vẫn `pending` ở thời điểm kiểm tra; request đó không có status cuối nên assertion báo `Expected: true`, `Received: false`. Đây là FAIL được giữ nguyên, không chạy lại để đổi kết quả.
+- UI FAIL là test `activity.spec.ts:29`: thiếu alert “Chưa cập nhật được”; ghi nhận là lỗi riêng trong suite hiện tại, không đánh đồng với chức năng Notification.
+- Dừng bằng `docker compose -f deploy/phase2/compose.test.yml stop --timeout 30` (exit 0), không dùng `down -v`. Cả PostgreSQL, RabbitMQ, Redis và blob đều `Exited (0)`; ba volume test PostgreSQL, RabbitMQ và blob vẫn được giữ lại.
+
+**Kết luận T2:** bằng chứng runtime và các kiểm tra chức năng Notification/outage đều đạt, nhưng checklist tổng thể chưa đạt do UI có 1 FAIL và E2E có 1 FAIL. Cả hai lỗi được ghi nhận rõ ràng, không skip hoặc retry để báo xanh.
