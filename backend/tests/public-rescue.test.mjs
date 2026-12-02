@@ -58,3 +58,16 @@ test("AQ-01: a repeated report from the same finder within 10 minutes is merged,
   assert.equal(deps.notified.length, 3);
   assert.deepEqual(deps.locks, ["pet-1", "pet-1", "pet-1", "pet-1"], "every report takes the pet lock before the duplicate check");
 });
+
+test("RESCUE-NONSTRING-OPTIONAL: an optional field that is not text is a 422 and nothing is written", async () => {
+  for (const field of ["finderName", "note"])
+    for (const value of [123, ["a"], { a: 1 }, true]) {
+      const deps = fixture();
+      await assert.rejects(deps.service.report("qr", { finderPhone: "0901", location: "Park", [field]: value }), { status: 422 }, `${field}=${JSON.stringify(value)}`);
+      assert.deepEqual([deps.committed.length, deps.notified.length, deps.locks.length], [0, 0, 0]);
+    }
+  const deps = fixture();
+  await deps.service.report("qr", { finderPhone: "0901", location: "Park", finderName: null, note: "  " });
+  await deps.service.report("qr", { finderPhone: "0902", location: "Park", finderName: " An ", note: "Ở cổng" });
+  assert.deepEqual(deps.committed.map(r => [r.finderName, r.note]), [[null, null], ["An", "Ở cổng"]], "null, empty and text stay valid");
+});
