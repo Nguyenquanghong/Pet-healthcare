@@ -2,6 +2,8 @@
 
 Bộ tài liệu dùng chung để mỗi thành viên biết phần cần học, cách lần theo mã nguồn và kết quả cần chuẩn bị. Bắt đầu bằng [phân công](00-phan-cong-va-trong-tam.md), rồi mở phiếu của mình.
 
+Để vào kiểm thử, đọc [cách vào web, chạy test local và báo kết quả](10-cach-vao-test.md). Keng xác nhận môi trường và gửi tài khoản ứng dụng riêng trước buổi test web.
+
 | Thành viên | Phần nhận ôn | Phiếu riêng |
 | --- | --- | --- |
 | Keng / luongkien25 | Kiến trúc, Core và tích hợp | [Keng](phan-theo-thanh-vien/KENG.md) |
@@ -24,8 +26,9 @@ Keng và Hồng chuẩn bị đủ nội dung và demo chính. Phân công học
 | [07 Câu hỏi và bài tập](07-cau-hoi-bao-ve-va-bai-tap.md) | K1–K12, H1–H6, C1–C6 và diễn tập |
 | [08 Bản đồ hàm và thuật ngữ](08-ban-do-ham-va-thuat-ngu.md) | Tra tên hàm, biến và thuật ngữ |
 | [09 Nguồn và giới hạn](09-kiem-dinh-va-nguon.md) | Phiên bản, nguồn đối chiếu và phạm vi kết luận |
+| [10 Cách vào test](10-cach-vao-test.md) | Web chung, tài khoản, lệnh local và mẫu báo cáo trong issue |
 
-Có thể đọc/in [bản ghép các chương](TOAN-BO-TAI-LIEU.md). Phiếu riêng vẫn là điểm bắt đầu để biết phần cần học.
+Có thể đọc/in [bản ghép các chương 00–09](TOAN-BO-TAI-LIEU.md). Phiếu riêng vẫn là điểm bắt đầu để biết phần cần học; hướng dẫn vào test nằm ở chương 10 riêng.
 
 ## Cách học
 
