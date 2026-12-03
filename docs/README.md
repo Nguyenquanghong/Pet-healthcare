@@ -4,6 +4,7 @@ Repo mô tả chức năng, contract, kiến trúc và cách chạy/kiểm tra h
 
 | Nội dung | Tài liệu |
 | --- | --- |
+| Ôn bảo vệ và phân công học ngày 03/12 | [Bộ ôn và phiếu theo thành viên](on-tap-20261203/README.md) |
 | Ứng dụng, vai trò, cấu trúc và chạy nhanh | [README gốc](../README.md) |
 | C4, data ownership, runtime, deployment, ADR và quan sát | [Kiến trúc chi tiết](phase2-architecture/README.md) |
 | Tổng quan hệ thống | [kien-truc.md](../kien-truc.md) |
